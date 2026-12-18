@@ -2,9 +2,10 @@
 
 Live subagent-model status for the OpenCode TUI: a panel shows the project's
 subagent team — which roles exist, which are working, on which model, and how
-full each model's context window is.
+full each model's context window is. A second section lists every active
+session of the project, parent or child, with the model running it.
 
-Requirements R1-R12 are the contract. Numbers here are binding: any change to
+Requirements R1-R13 are the contract. Numbers here are binding: any change to
 one moves its design section and its boundary test fixtures in the same
 commit.
 
@@ -229,3 +230,44 @@ panel building must not leave the sidebar blank.
   fit).
 - Code-reviewer: runs the unit suite, and re-checks fixtures before
   reporting either a clean state or findings.
+
+## R13 — Active Sessions section (human decision A.15)
+
+A second sidebar section, `Active Sessions`, sits directly below the team
+panel and lists the project's sessions with the model running each one.
+
+- Scope: every session of the project, across all tabs — root (parent)
+  sessions and child sessions alike. Unlike the team panel (R3) it is not
+  scoped to the viewed tab.
+- Running state: while at least one session of the project is `running`,
+  the section lists only running sessions; no idle or finished session is
+  mixed in.
+- Last-active fallback: while no session is running, the section shows the
+  single most recently active session (latest `time.updated`, falling back
+  to `time.created`), in grey (`theme.text.muted`), and the title says so.
+  With no session at all, the section is hidden.
+- Title: `Active Sessions N` (N = running sessions in the project, folded
+  ones included) in the theme's base colour; in the fallback state
+  `Active Sessions · last active`.
+- Entry shape: a two-line tree, like the team panel's role/instance tree —
+  the session title on the first line, and the session's model under it on
+  a `└` line. The model is the R8-resolved short `Provider/Model` label;
+  unresolved shows `unknown model`.
+- Nesting: a listed child session nests under its nearest listed ancestor,
+  indented one level per ancestor, deeper levels capped so a row keeps room
+  for text. A session whose ancestors are not listed starts at the left.
+- Order: tree order; sibling entries oldest-created first.
+- Size: the body is capped at 6 lines (3 two-line entries). An entry never
+  splits from its model line; entries beyond the cap fold into one muted
+  line `+N more` (N = folded sessions). The body stops at the first entry
+  that does not fit.
+- Width: every line is exactly the team panel's row width (R5); text clips
+  with `…`, the model label by R5's provider/model split rule.
+- Colour: a running entry uses its agent definition colour, falling back to
+  the theme's success green; fallback-state entries are muted.
+- Visibility: hidden in `compact` mode; option `sessions: false` turns the
+  section off (default on). It follows the plugin's `placement`.
+- Failure-free: R11 applies to this section on its own; an error in it never
+  blanks the team panel.
+- Out of scope for now: opening a session from this section, and listing
+  parent sessions in the `/subagents` picker.

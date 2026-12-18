@@ -1,6 +1,14 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  ACTIVE_BODY_MAX_LINES,
+  ACTIVE_DEPTH_CELLS,
+  ACTIVE_ENTRY_LINES,
+  ACTIVE_FALLBACK_COUNT,
+  ACTIVE_GLYPH_CELLS,
+  ACTIVE_INDENT_CELLS,
+  ACTIVE_MAX_DEPTH,
+  activeSessions,
   BAR_CELLS,
   BAR_GLYPH_EMPTY,
   BAR_GLYPH_FILLED,
@@ -3358,3 +3366,228 @@ test("T25 rung 2 versus rung 3, and which rung reads the option (C52, C46, C37)"
   )
 })
 
+
+// ---------------------------------------------------------------------------
+// R13 — Active Sessions (A.15, C54–C60)
+
+const activeModels = [
+  { id: "kimi", modelID: "kimi", providerID: "go", name: "Kimi K3.1" },
+  { id: "kimi-pro", modelID: "kimi-pro", providerID: "go", name: "Kimi K3.1 Pro" },
+  { id: "grok", modelID: "grok", providerID: "go", name: "Grok 4.7" },
+]
+const activeProviders = [{ id: "go", name: "OpenCode Go" }]
+const A_KIMI = { id: "kimi", providerID: "go" }
+const A_GROK = { id: "grok", providerID: "go" }
+
+function activeSources(sessions: SessionInfo[], running: string[] = [], agents: AgentInfo[] = []): Sources {
+  return { sessions: fakeSessions(sessions, running), agents, models: activeModels, providers: activeProviders }
+}
+
+function rootSession(id: string, created: number, extra: Partial<SessionInfo> = {}): SessionInfo {
+  return { id, title: id, model: A_KIMI, time: { created }, ...extra }
+}
+
+test("C54–C60: constant values", () => {
+  assert.equal(ACTIVE_BODY_MAX_LINES, 6)
+  assert.equal(ACTIVE_FALLBACK_COUNT, 1)
+  assert.equal(ACTIVE_ENTRY_LINES, 2)
+  assert.equal(ACTIVE_INDENT_CELLS, 1)
+  assert.equal(ACTIVE_DEPTH_CELLS, 2)
+  assert.equal(ACTIVE_MAX_DEPTH, 2)
+  assert.equal(ACTIVE_GLYPH_CELLS, 2)
+})
+
+test("C57: a depth-0 entry is a title line and a └ model line, each exactly W cells", () => {
+  const view = activeSessions(
+    activeSources([rootSession("s1", 1, { title: "Fix Safari export button" })], ["s1"]),
+    35,
+  )
+  assert.equal(view.state, "running")
+  assert.equal(view.title, "Active Sessions 1")
+  assert.deepEqual(
+    view.rows.map((row) => row.text),
+    [" Fix Safari export button" + " ".repeat(10), " └ Go/Kimi K3.1" + " ".repeat(20)],
+  )
+  for (const row of view.rows) assert.equal(cellWidth(row.text), 35)
+  assert.equal(view.more, 0)
+})
+
+test("C57: a 35-cell title at depth 0 clips to 33 cells plus the ellipsis", () => {
+  const long = "a".repeat(35)
+  const view = activeSessions(activeSources([rootSession("s1", 1, { title: long })], ["s1"]), 35)
+  assert.equal(view.rows[0].text, " " + "a".repeat(33) + "…")
+  // A 34-cell title fits whole.
+  const fits = activeSessions(activeSources([rootSession("s1", 1, { title: "b".repeat(34) })], ["s1"]), 35)
+  assert.equal(fits.rows[0].text, " " + "b".repeat(34))
+})
+
+test("C58: a running child nests under its running parent; an idle parent is not listed", () => {
+  const sessions = [
+    rootSession("root", 1, { title: "Plan" }),
+    { id: "c1", parentID: "root", title: "Inspect repo", model: A_GROK, time: { created: 2 } },
+  ]
+  const nested = activeSessions(activeSources(sessions, ["root", "c1"]), 35)
+  assert.deepEqual(
+    nested.rows.map((row) => row.text.trimEnd()),
+    [" Plan", " └ Go/Kimi K3.1", "   Inspect repo", "   └ Go/Grok 4.7"],
+  )
+  assert.equal(nested.title, "Active Sessions 2")
+  const orphan = activeSessions(activeSources(sessions, ["c1"]), 35)
+  assert.deepEqual(
+    orphan.rows.map((row) => row.text.trimEnd()),
+    [" Inspect repo", " └ Go/Grok 4.7"],
+  )
+})
+
+test("C58: a listed grandchild nests under its listed grandparent across an idle middle session", () => {
+  const sessions = [
+    rootSession("root", 1),
+    { id: "mid", parentID: "root", title: "mid", time: { created: 2 } },
+    { id: "leaf", parentID: "mid", title: "leaf", model: A_GROK, time: { created: 3 } },
+  ]
+  const view = activeSessions(activeSources(sessions, ["root", "leaf"]), 35)
+  assert.deepEqual(
+    view.rows.map((row) => row.text.trimEnd()),
+    [" root", " └ Go/Kimi K3.1", "   leaf", "   └ Go/Grok 4.7"],
+  )
+})
+
+test("C59: indent clamps at depth 2 (indent 5); depth 3 stays at indent 5", () => {
+  const sessions = [
+    rootSession("d0", 1),
+    { id: "d1", parentID: "d0", title: "d1", model: A_KIMI, time: { created: 2 } },
+    { id: "d2", parentID: "d1", title: "d2", model: A_KIMI, time: { created: 3 } },
+    { id: "d3", parentID: "d2", title: "d3", model: A_KIMI, time: { created: 4 } },
+  ]
+  const view = activeSessions(activeSources(sessions, ["d0", "d1", "d2", "d3"]), 35, 8)
+  assert.deepEqual(
+    view.rows.filter((_, index) => index % 2 === 0).map((row) => row.text.trimEnd()),
+    [" d0", "   d1", "     d2", "     d3"],
+  )
+  assert.equal(view.rows[7].text.trimEnd(), "     └ Go/Kimi K3.1")
+})
+
+test("C60: at W 19 depth 2 the model field is 12 cells", () => {
+  const chain = (model: { id: string; providerID: string }) => [
+    rootSession("d0", 1),
+    { id: "d1", parentID: "d0", title: "d1", model: A_KIMI, time: { created: 2 } },
+    { id: "d2", parentID: "d1", title: "d2", model, time: { created: 3 } },
+  ]
+  const fits = activeSessions(activeSources(chain(A_KIMI), ["d0", "d1", "d2"]), 19)
+  assert.equal(fits.rows[5].text, "     └ Go/Kimi K3.1")
+  assert.equal(cellWidth(fits.rows[5].text), 19)
+  const tight = activeSessions(activeSources(chain({ id: "kimi-pro", providerID: "go" }), ["d0", "d1", "d2"]), 19)
+  assert.equal(tight.rows[5].text, "     └ " + fitModel("Go/Kimi K3.1 Pro", 12))
+  assert.equal(tight.rows[5].text, "     └ Go/Kimi K3.…")
+  assert.equal(cellWidth(tight.rows[5].text), 19)
+})
+
+test("C54: 3 running roots fit the 6-line body; 4 fold one session", () => {
+  const three = [1, 2, 3].map((n) => rootSession(`s${n}`, n))
+  const fits = activeSessions(activeSources(three, ["s1", "s2", "s3"]), 35)
+  assert.equal(fits.rows.length, 6)
+  assert.equal(fits.more, 0)
+  const four = [1, 2, 3, 4].map((n) => rootSession(`s${n}`, n))
+  const folds = activeSessions(activeSources(four, ["s1", "s2", "s3", "s4"]), 35)
+  assert.equal(folds.rows.length, 6)
+  assert.equal(folds.more, 1)
+  assert.equal(folds.title, "Active Sessions 4")
+  // Oldest-created first: s4 is the folded one.
+  assert.deepEqual(
+    folds.rows.filter((_, index) => index % 2 === 0).map((row) => row.text.trim()),
+    ["s1", "s2", "s3"],
+  )
+})
+
+test("C56: an entry never splits from its model line", () => {
+  const three = [1, 2, 3].map((n) => rootSession(`s${n}`, n))
+  const view = activeSessions(activeSources(three, ["s1", "s2", "s3"]), 35, 5)
+  assert.equal(view.rows.length, 4)
+  assert.equal(view.more, 1)
+  assert.equal(view.rows[3].text.trimEnd(), " └ Go/Kimi K3.1")
+})
+
+test("C55: with nothing running, only the single most recently active session shows, muted", () => {
+  const sessions = [
+    rootSession("a", 1, { time: { created: 1, updated: 10 } }),
+    rootSession("b", 2, { time: { created: 2, updated: 30 } }),
+    { id: "c", parentID: "a", title: "c", model: A_GROK, time: { created: 3, updated: 20 } },
+  ]
+  const view = activeSessions(activeSources(sessions, []), 35)
+  assert.equal(view.state, "last")
+  assert.equal(view.title, "Active Sessions · last active")
+  assert.equal(view.running, 0)
+  assert.deepEqual(view.rows.map((row) => row.text.trimEnd()), [" b", " └ Go/Kimi K3.1"])
+  assert.ok(view.rows.every((row) => row.state === "last"))
+  assert.equal(view.more, 0)
+})
+
+test("C55: a child can be the last-active session; created stands in for a missing updated", () => {
+  const sessions = [
+    rootSession("a", 5),
+    { id: "c", parentID: "a", title: "child", model: A_GROK, time: { created: 9 } },
+  ]
+  const view = activeSessions(activeSources(sessions, []), 35)
+  assert.deepEqual(view.rows.map((row) => row.text.trimEnd()), [" child", " └ Go/Grok 4.7"])
+})
+
+test("R13: a running session switches off the fallback; idle sessions are never mixed in", () => {
+  const sessions = [
+    rootSession("old", 1, { time: { created: 1, updated: 99 } }),
+    rootSession("live", 2),
+  ]
+  const view = activeSessions(activeSources(sessions, ["live"]), 35)
+  assert.equal(view.state, "running")
+  assert.deepEqual(view.rows.map((row) => row.text.trim()), ["live", "└ Go/Kimi K3.1"])
+})
+
+test("R13: the section is project-wide, across roots of different tabs", () => {
+  const sessions = [
+    rootSession("tabA", 1),
+    rootSession("tabB", 2),
+    { id: "childB", parentID: "tabB", title: "childB", model: A_GROK, time: { created: 3 } },
+  ]
+  const view = activeSessions(activeSources(sessions, ["tabA", "childB"]), 35)
+  assert.deepEqual(
+    view.rows.filter((_, index) => index % 2 === 0).map((row) => row.text.trim()),
+    ["tabA", "childB"],
+  )
+})
+
+test("R13: no sessions → empty state, no rows", () => {
+  const view = activeSessions(activeSources([], []), 35)
+  assert.deepEqual(view, { state: "empty", running: 0, title: "", rows: [], more: 0 })
+})
+
+test("R13: unresolved model shows unknown model; agent model resolves per R8", () => {
+  const sessions: SessionInfo[] = [
+    { id: "x", title: "x", time: { created: 1 } },
+    { id: "y", title: "y", agent: "build", time: { created: 2 } },
+  ]
+  const agents = [{ id: "build", name: "build", mode: "primary" as const, model: A_GROK, color: "#ff0000" }]
+  const view = activeSessions(activeSources(sessions, ["x", "y"], agents), 35)
+  assert.equal(view.rows[1].text.trimEnd(), ` └ ${UNKNOWN_MODEL}`)
+  assert.equal(view.rows[3].text.trimEnd(), " └ Go/Grok 4.7")
+  assert.equal(view.rows[2].agentColor, "#ff0000")
+  assert.equal(view.rows[0].agentColor, undefined)
+  assert.ok(view.rows.every((row) => row.state === "running"))
+})
+
+test("R13: a parent cycle among listed sessions still shows every session", () => {
+  const sessions: SessionInfo[] = [
+    { id: "p", parentID: "q", title: "p", model: A_KIMI, time: { created: 1 } },
+    { id: "q", parentID: "p", title: "q", model: A_KIMI, time: { created: 2 } },
+  ]
+  const view = activeSessions(activeSources(sessions, ["p", "q"]), 35)
+  assert.deepEqual(
+    view.rows.filter((_, index) => index % 2 === 0).map((row) => row.text.trimEnd()),
+    [" p", "   q"],
+  )
+})
+
+test("R13: narrow width is raised to the 19-cell floor; wide titles clip by cells", () => {
+  const view = activeSessions(activeSources([rootSession("s", 1, { title: "调研团队组调研团队组" })], ["s"]), 10)
+  for (const row of view.rows) assert.equal(cellWidth(row.text), 19)
+  // 18-cell budget: 8 wide code points (16) + "…" = 17, one pad cell.
+  assert.equal(view.rows[0].text, " 调研团队组调研团… ")
+})

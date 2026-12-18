@@ -1,6 +1,6 @@
 # Design — subagent-live-status-plugin
 
-Binding design for R1–R12 of `docs/Product.md`. `docs/Product.md` is the
+Binding design for R1–R13 of `docs/Product.md`. `docs/Product.md` is the
 contract; this document is how the contract is realised. Precedence:
 `docs/Product.md` > this document > code. Requirement sections restate the
 contract numbers; §6 is the single place where those numbers are bound to
@@ -631,6 +631,61 @@ The testable surface is the pure layer: `panel`, `clip`, `fitModel`,
 `labeler`, `elapsed`, `filterRows`, and `memberSet` (§2.1, C32). Theme
 mapping must be expressed through a pure state/tone result so the colour rules
 of R2/R4/R6 are testable without the SDK.
+
+## R13 — Active Sessions section (A.15)
+
+Pure entry point `activeSessions(sources, width, maxLines)` in
+`src/lib/collect.ts`; the TUI renders it as a second `<text>` block directly
+after the team panel inside the same slot.
+
+- **Input set.** `sources.sessions.list()`, unfiltered by root: every session
+  of the location, parent and child (no tab scope, unlike R3/F11).
+- **State.** `running` = sessions whose `status(id) === "running"`. If
+  `running` is non-empty the state is `"running"` and the listed set is
+  exactly `running`. Else the state is `"last"` and the listed set is the
+  `ACTIVE_FALLBACK_COUNT` (C55) sessions with the greatest
+  `time.updated ?? time.created` (missing both sorts last; ties by id
+  ascending). An empty session list gives state `"empty"`, no rows, and the
+  TUI hides the section.
+- **Tree.** For each listed session walk `parentID` upward (cycle-guarded,
+  32 steps) to the nearest ancestor that is also listed; that ancestor is its
+  tree parent, else it is a tree root. Depth is the count of listed
+  ancestors on that chain, clamped to `ACTIVE_MAX_DEPTH` (C59) for indent
+  only. In `"last"` state the single entry is a root.
+- **Order.** Depth-first; roots and siblings by `time.created` ascending
+  (missing sorts last), ties by id ascending.
+- **Entry lines.** With `I = ACTIVE_INDENT_CELLS + depth × ACTIVE_DEPTH_CELLS`
+  and `W` from §1.4 (the team panel's width for the same pass):
+  - title line: `" " × I` + `clip(cleanTitle(title ?? id), W − I)`, padded to
+    `W` cells;
+  - model line: `" " × I` + `"└ "` + `fitModel(short, W − I − ACTIVE_GLYPH_CELLS)`,
+    padded to `W` cells. `short` is the R8 short label via `modelRef` and the
+    short `labeler`; no ref → `UNKNOWN_MODEL`.
+  Every line is exactly `W` cells (`W ≥ MIN_ROW_CELLS = 19`, so at the
+  deepest indent the model field is at least `19 − 5 − 2 = 12` cells).
+- **Overflow.** Entries are emitted in tree order while
+  `lines + ACTIVE_ENTRY_LINES (C56) ≤ maxLines`; the first entry that does
+  not fit stops the body and it and every later entry count into `more`
+  (sessions, not lines). The TUI renders `+${more} more` in muted.
+- **Title.** `"running"` → `Active Sessions ${running.length}` (all running,
+  folded included); `"last"` → `Active Sessions · last active`. Clipped to `W`.
+- **Colour.** Each entry carries `state: "running" | "last"` and
+  `agentColor` from the live agent list entry for `session.agent`. The TUI
+  maps `"last"` to `theme.text.muted`, `"running"` to the parsed agent colour
+  or the success green (same parse guard as `rowColor`). Both lines of an
+  entry share its colour.
+- **Visibility.** Rendered only in full (non-compact) mode and only when the
+  `sessions` option is not `false`. Its width comes from the team panel's
+  last computed `W`/`dynamic` (shared per activation), so both sections align;
+  before the first team pass it uses the configured `width` on the fallback
+  path.
+- **R11.** The section has its own guard, last-good view and per-message toast
+  dedupe; its fallback line is `sessions unavailable`. A failure in one
+  section never blanks the other.
+- **Data freshness.** No extra sync: session status, title and model come from
+  the session list, which the watched events already refresh. A root session
+  whose model is not yet in the cache resolves by R8 (agent model, else
+  `unknown model`).
 
 ---
 
@@ -2614,6 +2669,18 @@ whose display name is `explore`); `explore` itself is in `BUILTIN_AGENT_IDS`
   the instance row's bar ends at the same column 35 as the role field, but its
   last text cell is column 30.
 
+### 6.1 Active Sessions numbers (A.15, R13)
+
+| # | Constant | Value | Field | Fits fixture | Does-not-fit fixture | Req |
+| --- | --- | --- | --- | --- | --- | --- |
+| C54 | `ACTIVE_BODY_MAX_LINES` | 6 | Active Sessions body lines, title and overflow excluded | 3 running roots → 6 rows, `more = 0` | 4 running roots → 6 rows, `more = 1` | R13 |
+| C55 | `ACTIVE_FALLBACK_COUNT` | 1 | sessions shown when none runs | 3 idle sessions updated at 10/30/20 → one entry, the one updated at 30, state `"last"` | the 20 and 10 sessions are absent; a running session present switches state to `"running"` and lists no idle session | R13 |
+| C56 | `ACTIVE_ENTRY_LINES` | 2 | lines per entry (title + model) | one entry → rows `[title, model]`, model line starts `" └ "` | maxLines 5 with 3 roots → 4 rows, `more = 1` (a third entry needing lines 5–6 folds whole, never a lone title) | R13 |
+| C57 | `ACTIVE_INDENT_CELLS` | 1 | leading cells of a depth-0 entry | W 35 root `Fix Safari export button` + `Go/Kimi K3.1` → `" Fix Safari export button" + 10 spaces` and `" └ Go/Kimi K3.1" + 20 spaces` (35 cells each) | a 35-cell title at depth 0 clips to 34 cells: 33 + `…` | R13 |
+| C58 | `ACTIVE_DEPTH_CELLS` | 2 | extra indent per listed ancestor | running child of a running root → `"   Inspect repo"…`, `"   └ Go/Grok 4.7"…` (indent 3) | a child whose parent is idle (not listed) is a root at indent 1 | R13 |
+| C59 | `ACTIVE_MAX_DEPTH` | 2 | indent depth clamp | depth 2 → indent 5 | depth 3 (four-level running chain) → still indent 5 | R13 |
+| C60 | `ACTIVE_GLYPH_CELLS` | 2 | `└ ` before the model label | W 19, depth 2 → model field 12: `"Go/Kimi K3.1"` (12 cells) whole | W 19, depth 2: `"Go/Kimi K3.1 Pro"` (16) → `fitModel` to 12 cells | R13 |
+
 ## 7. Known gaps
 
 Where the current code, read-only, disagrees with this design. Each gap is a
@@ -3584,3 +3651,10 @@ F24 are listed with their source rather than as requests for an answer.
   and this note. **Unchanged:** `docs/Product.md` (no debug or sync-guard
   text; R5 and R11 keep their wording), every C-number value, every T-number
   string, every G-number obligation, and the rest of `README.md`.
+- **A.15 Active Sessions section (R13).** New pure `activeSessions()` and a
+  second slot block below the team panel: project-wide (all tabs, parent and
+  child), running-only while anything runs, else the single last-active
+  session muted. Two-line tree entries (title, `└ model`), body cap 6 lines,
+  `+N more` counts sessions. New constants C54–C60 (§6.1), option
+  `sessions` (default on), hidden in compact mode. No existing contract
+  number moved.

@@ -9,6 +9,7 @@ import { parseColor, type RGBA, type TextRenderable } from "@opentui/core"
 import type { JSX } from "@opentui/solid"
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import {
+  ACTIVE_BODY_MAX_LINES,
   BAR_CELLS,
   BAR_GLYPH_EMPTY,
   BAR_GLYPH_FILLED,
@@ -17,6 +18,7 @@ import {
   GRACE_MS,
   GRACE_TICK_MS,
   UNKNOWN_MODEL,
+  activeSessions,
   barFill,
   barTone,
   collect,
@@ -31,6 +33,8 @@ import {
   resolveCellPx,
   rowWidth,
   speedTps,
+  type ActiveRow,
+  type ActiveView,
   type AgentInfo,
   type MemberSet,
   type PanelRow,
@@ -70,6 +74,8 @@ type Options = {
   cellPx: number
   /** Debug log path when the diagnostic is on; undefined keeps it off. */
   debug?: string
+  /** R13: the Active Sessions section; only an explicit `false` turns it off. */
+  sessions: boolean
 }
 
 type SlotInput = { sessionID?: string }
@@ -86,6 +92,7 @@ function readOptions(context: Context): Options {
     bind: typeof raw.bind === "string" ? raw.bind : undefined,
     width: typeof raw.width === "number" && raw.width > 0 ? raw.width : DEFAULT_WIDTH,
     cellPx: resolveCellPx(raw.cellPx),
+    sessions: raw.sessions !== false,
     debug:
       raw.debug === true
         ? debugDumpPath(process.env.XDG_STATE_HOME, homedir())
@@ -302,6 +309,19 @@ function rowColor(theme: ResolvedTheme, row: PanelRow): RGBA | string {
   return theme.text.feedback.success.base
 }
 
+/** R13 colour: muted for the last-active fallback, else agent colour or success. */
+function activeColor(theme: ResolvedTheme, row: ActiveRow): RGBA | string {
+  if (row.state === "last") return theme.text.muted
+  if (row.agentColor) {
+    try {
+      return parseColor(row.agentColor)
+    } catch {
+      return theme.text.feedback.success.base
+    }
+  }
+  return theme.text.feedback.success.base
+}
+
 /** Inline coloured text inside a single `<text>` block. */
 function Seg(props: { fg: RGBA | string; children: string }) {
   return <span style={{ fg: props.fg } as never}>{props.children}</span>
@@ -339,8 +359,11 @@ function FullPanel(props: {
   lastAccepted: () => number | undefined
   accept: (next?: number) => void
   frameOf?: () => PanelFrame
+  /** R13: the row width this pass adopted, so Active Sessions aligns with it. */
+  onWidth?: (width: number) => void
 }) {
   const [beat, setBeat] = createSignal(0)
+  let adoptedWidth: number | undefined
 
   // §1.4: a slot outside `Panel.render` throws here; detection then degrades to
   // the configured-width path instead of the R11 toast (F34). The cached
@@ -432,6 +455,7 @@ function FullPanel(props: {
         props.lastAccepted(),
       )
       props.accept(accepted)
+      adoptedWidth = W
       const { data, rows: runningRows } = readInstances(
         props.context,
         props.sessionID,
@@ -466,6 +490,13 @@ function FullPanel(props: {
   })
 
   const view = () => guarded()
+
+  // R13: hand the adopted width to the Active Sessions block after each pass.
+  // Published from an effect, never from inside the memo.
+  createEffect(() => {
+    guarded()
+    if (adoptedWidth !== undefined) props.onWidth?.(adoptedWidth)
+  })
 
   // A failed row expires on a clock, not on an event: tick once per second
   // for as long as any row sits inside the 30s grace window.
@@ -509,6 +540,62 @@ function FullPanel(props: {
             <Show when={current().more > 0}>
               <br />
               <span style={{ fg: theme.text.muted } as never}>{`+${current().more} more · /subagents`}</span>
+            </Show>
+          </text>
+        </Show>
+      )}
+    </Show>
+  )
+}
+
+/**
+ * R13: the Active Sessions section. Project-wide, so it ignores the slot's
+ * session scope. Its own guard and last good view (R11): a failure here never
+ * blanks the team panel, and the team panel's failure never blanks this.
+ */
+function ActiveSessionsBlock(props: {
+  context: Context
+  tick: () => number
+  width: () => number
+}) {
+  let last: ActiveView | undefined
+  let failure: string | undefined
+  const view = createMemo(() => {
+    props.tick()
+    try {
+      const next = activeSessions(sources(props.context), props.width(), ACTIVE_BODY_MAX_LINES)
+      last = next
+      failure = undefined
+      return next
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (message !== failure) {
+        failure = message
+        props.context.ui.toast.show({ message })
+      }
+      return last
+    }
+  })
+
+  const theme = props.context.theme
+
+  return (
+    <Show when={view()} fallback={<text fg={theme.text.muted}>sessions unavailable</text>}>
+      {(current) => (
+        <Show when={current().state !== "empty"}>
+          <text wrapMode="none">
+            <span style={{ fg: theme.text.base } as never}>{current().title}</span>
+            <For each={current().rows}>
+              {(row) => (
+                <>
+                  <br />
+                  <Seg fg={activeColor(theme, row)}>{row.text}</Seg>
+                </>
+              )}
+            </For>
+            <Show when={current().more > 0}>
+              <br />
+              <span style={{ fg: theme.text.muted } as never}>{`+${current().more} more`}</span>
             </Show>
           </text>
         </Show>
@@ -582,7 +669,11 @@ function Status(props: {
   members: () => MemberSet | undefined
   debug?: string
   frameOf?: () => PanelFrame
+  sessions: boolean
 }) {
+  // R13: the team panel's adopted width, so both sections share one column grid.
+  const [adopted, setAdopted] = createSignal<number | undefined>(undefined)
+  const sessionsWidth = () => adopted() ?? props.width()
   // §1.4 / C53: one adopted-width record per activation, held here so a compact
   // swap (FullPanel unmount) does not reset the dampener.
   let lastAccepted: number | undefined
@@ -620,7 +711,11 @@ function Status(props: {
           lastAccepted = next
         }}
         frameOf={props.frameOf}
+        onWidth={(next) => setAdopted(next)}
       />
+      <Show when={props.sessions}>
+        <ActiveSessionsBlock context={props.context} tick={props.tick} width={sessionsWidth} />
+      </Show>
     </Show>
   )
 }
@@ -779,6 +874,7 @@ export default Plugin.define({
         members={members}
         debug={options.debug}
         frameOf={frameOf}
+        sessions={options.sessions}
       />
     ))
 

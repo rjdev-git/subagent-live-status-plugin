@@ -9,7 +9,7 @@ This plugin shows which model each active subagent is using, so you can see what
 
 It matters when subagents use models different from your main agent: the panel shows each subagent's model, so you can confirm it matches its configuration.
 
-Current version: `1.4.6`
+Current version: `1.5.0`
 
 The project was renamed from `opencode-subagent-model` to `subagent-live-status-plugin`; the plugin id, storage namespace, and command ids move with it, so the persisted compact toggle resets once the plugin is reloaded.
 
@@ -23,6 +23,7 @@ The project was renamed from `opencode-subagent-model` to `subagent-live-status-
 - Working instances nest under their role like subfolders, each with its own model and speed bar
 - Browse all active subagents from one searchable picker
 - Open any subagent session directly from the UI
+- See every active session of the project, parent or child, across all tabs, with its model
 - Keep the status compact when you want less visual noise
 
 ## Example output
@@ -72,6 +73,20 @@ The model label clips when the row is too tight: the provider keeps at most half
 | ▓▓▓▓▓ | above 100 (strictly) |
 | ░░░░░ | below 5 (or speed still unknown) |
 
+### Active Sessions
+
+Below the team tree, a second section lists every running session of the project, across all tabs, parent sessions and child sessions alike. Each entry shows the session title with its model on a `└` line under it; a running child nests under its running parent:
+
+```text
+Active Sessions 2
+ Fix Safari export button
+ └ Go/Kimi K3.1
+   Inspect repo
+   └ Go/Grok 4.7
+```
+
+When nothing is running, it shows the single most recently active session in grey, titled `Active Sessions · last active`. The body holds 6 lines (3 sessions); the rest fold into `+N more`, where N counts sessions. Running entries take their agent's colour, falling back to the theme's success green. Set `sessions: false` to hide the section; compact mode hides it too.
+
 Compact mode keeps the old summary:
 
 ```text
@@ -85,6 +100,8 @@ sub 3
 - Built-in agents working in a repo with agent definitions get a temporary
   `[built-in]` role row (no model) while their session runs
 - Instance model shows only when it differs from the role's model
+- Active Sessions section: project-wide running sessions with their models,
+  or the last active session when nothing runs
 - `/subagents` command and `/subagent-models` alias
 - Palette command: `Show running subagent models`
 - Palette command: `Toggle compact subagent status`
@@ -173,6 +190,7 @@ Add the plugin in `opencode.json` (or `opencode.jsonc` if you prefer JSON with c
 | `bind` | `string` | unset | Keybind for the subagent picker |
 | `compact` | `boolean` | unset | Forces compact mode (`sub N`) |
 | `width` | `number` | `35` | Cell budget for a sidebar row; also the cap when width detection succeeds, and the fallback everywhere detection is unavailable |
+| `sessions` | `boolean` | `true` | Shows the Active Sessions section below the team tree; `false` hides it |
 | `cellPx` | `number` | `8` | Pixels-per-cell assumption for the last measurement rung only (when the terminal reports no pixel resolution); runtime measurement handles modern terminals |
 
 The `debug` option ships as a diagnostic aid for future investigations:
