@@ -853,8 +853,10 @@ hover.
   it. Inert lines never highlight.
 - **Hit testing.** The panel is one `<text>` renderable (`src/tui.tsx:502`),
   as is compact (`src/tui.tsx:583`); spans are text nodes, not renderables.
-  Both nodes set `selectable={false}` (host surface below), so a click never
-  starts a text selection. The text node receives the mouse event and the
+  All four panel `<text>` nodes set `selectable={false}`: the panel
+  (`:502`), compact (`:583`) and both R11 fallbacks (`:498`, `:579`), so a
+  click never starts a text selection, on a clickable line or an inert one
+  (host surface below). The text node receives the mouse event and the
   line is `event.y − node.y` (both 0-based renderer rows). A resolver maps a
   line to one target: the title, a role row, an out-of-range line and the R11
   fallback line are inert; an instance row is its `sessionID`; the overflow
@@ -863,25 +865,37 @@ hover.
   collapse and reorder), so the record is a target, never a line index:
   - **Press record.** `onMouseDown` with `event.button === 0` resolves the
     line and records that target.
-  - **Release.** `onMouseUp` resolves the released line against the current
+  - **Release.** `onMouseUp` clears the press record and the hover index in
+    every case. A `button !== 0` release does nothing else, so a right or
+    middle release never acts even while a left press is recorded; a
+    `button === 0` release resolves the released line against the current
     rows and acts only when it equals the recorded target and that target is
-    actionable (an instance, the overflow line, or compact); it clears the
-    record in every case. A row that changed between press and release can
-    never retarget the click, and a release with no recorded left press does
+    actionable (an instance, the overflow line, or compact). The SGR parser
+    normalises a legacy release code to `0` (`chunk-node-7bcmqh18.js:4531`),
+    so the recorded left press, not the release's own button, gates an
+    isolated click. A row that changed between press and release can never
+    retarget the click, and a release with no recorded left press does
     nothing.
   - **Buttons.** The host dispatches `down`/`up` for every button, not only
     the left one (`chunk-node-7bcmqh18.js:23464-23472`; `MouseButton` is
     `LEFT = 0`, `MIDDLE = 1`, `RIGHT = 2`, `renderer.d.ts:189-195`). Only a
-    left press is recorded, so a right or middle click never opens anything.
-    Hover is not filtered by button: a `move` event carries button state, not
-    a click.
+    left press is recorded and only a left release acts, so no right or
+    middle click opens anything, and a right or middle release after a left
+    press clears the record without acting. Hover is not filtered by button:
+    a `move` event carries button state, not a click.
   - **Hover.** `onMouseMove` stores the raw line index (movement between rows
     inside one renderable emits `move`, not `over`/`out`); the highlight is
-    resolved from that index against the current rows on every render, so a
-    stationary pointer shows the row now under it and loses the highlight
-    when the line no longer holds a clickable target. `onMouseOut` clears
-    both the hover index and the press record. The compact line uses
-    `onMouseOver`/`onMouseOut` with its single target.
+    resolved from that index against the current rows on every render, so
+    between a move and the next boundary event a stationary pointer shows
+    the row now under it and loses the highlight when the line no longer
+    holds a clickable target. `onMouseOut` and every `onMouseUp` clear both
+    the hover index and the press record: a captured drag never delivers
+    `out` to the panel (the over/out block sends no `out` to the captured
+    renderable, `chunk-node-7bcmqh18.js:23427-23444`, and the captured-up
+    path sends only drag-end and `up`, `:23450-23456`), so release is the
+    only boundary event a drag outside leaves. The compact line uses
+    `onMouseOver`/`onMouseOut`, plus the same clear on `up`, with its single
+    target.
 - **Failure (R11).** Every mouse-triggered action runs through one guarded
   runner: opening an instance, and `showDetails` from the overflow and
   compact lines. The runner catches a synchronous throw and attaches a
@@ -923,17 +937,20 @@ receive click and hover events:
 - `<text>` forwards them: `TextProps = ComponentProps<TextOptions,
   TextRenderable>`, and `ComponentProps` includes the renderable options plus
   `ElementProps` (`node_modules/@opentui/solid/src/types/elements.d.ts:24-31`).
-- The panel and compact nodes set `selectable={false}`: `selectable` is a
-  `TextBufferOptions` field inherited by `TextOptions`
+- The panel `<text>` nodes set `selectable={false}`: panel
+  (`src/tui.tsx:502`), compact (`:583`) and both R11 fallbacks (`:498`,
+  `:579`). `selectable` is a `TextBufferOptions` field inherited by
+  `TextOptions`
   (`node_modules/@opentui/core/renderables/TextBufferRenderable.d.ts:14`),
   and the host default is `true` (`_defaultOptions.selectable`,
   `chunk-node-7bcmqh18.js:14191`, applied at `:14210`). The renderer's
   left-button selection branch runs before the generic dispatch
   (`:23390-23418`) and skips the `over`/`out` block (`:23427-23444`);
-  without the flag a click on an inert row starts a text selection and a
-  drag bypasses the `onMouseOut` clear the design relies on. With
-  `selectable={false}` no selection starts on these nodes and their
-  `down`/`drag`/`up` reach the ordinary dispatch (`:23464-23472`).
+  without the flag a click on an inert row starts a text selection, and a
+  captured drag never delivers the `onMouseOut` clear, so the release
+  handler clears hover too (R16). With `selectable={false}` no selection
+  starts on these nodes and their `down`/`drag`/`up` reach the ordinary
+  dispatch (`:23464-23472`).
 - The renderer hit-tests the pointer and dispatches `down`, `up`, `move`,
   `over` and `out` to the hit renderable
   (`node_modules/@opentui/core/chunk-node-7bcmqh18.js:23386-23472`;
@@ -941,7 +958,7 @@ receive click and hover events:
 - `MouseEvent.y` is the 0-based terminal row
   (`node_modules/@opentui/core/renderer.d.ts:159-164`; the SGR parser
   subtracts one from the wire value, `chunk-node-7bcmqh18.js:4529-4535`).
-  `Renderable.screenY` is declared at `Renderable.d.ts:238-239` and
+  `Renderable.screenY` is declared at `Renderable.d.ts:239` and
   `Renderable.y` at `:254-255`; both read the node's absolute row while it is
   live (`screenY`, `chunk-node-7bcmqh18.js:10763-10765`; `y` returns
   `getNativeSceneLayout().screenY`, `:10822-10830`). `event.y − node.y` is
@@ -950,16 +967,17 @@ receive click and hover events:
   (`node_modules/@opentui/core/renderables/TextNode.d.ts:17`), which have no
   mouse listeners; the outer `<text>` is the single hit target.
   `onMouseOver`/`onMouseOut` fire only on entering/leaving that renderable,
-  so per-line hover uses `onMouseMove` and `onMouseOut`. Hover events are
-  available; the design does not fall back to click-only.
+  so per-line hover uses `onMouseMove`, `onMouseOut` and the release clear
+  (`onMouseUp`). Hover events are available; the design does not fall back
+  to click-only.
 - Buttons: `MouseEvent.button` is `0`/`1`/`2` for left/middle/right
   (`renderer.d.ts:159-164`; `MouseButton` at `:189-195`), and the generic
   dispatch sends `down` and `up` to the hit renderable for every button
   (`chunk-node-7bcmqh18.js:23464-23472`; only the selection branch is
-  left-only, `:23390`, `:23409`). The click handler records a press only for
-  `button === 0`. The SGR parser normalises a legacy release code to `0`
-  (`:4529-4536`), so a release is gated by the recorded press, not by its
-  own button field.
+  left-only, `:23390`, `:23409`). The click handler records a press and acts
+  on a release only for `button === 0`. The SGR parser normalises a legacy
+  release code to `0` (`:4529-4536`), so a release is gated by the recorded
+  press as well as its own button field.
 - Handler failure: `sendMouseEvent` catches a throw from a mouse handler and
   emits `handler:error`, falling back to `console.error`
   (`chunk-node-7bcmqh18.js:23340-23349`; event name at `:21223`), never a
@@ -3663,16 +3681,21 @@ traceability, not as a task.
   handlers: `PanelRow` has no `sessionID` (`src/lib/collect.ts:759-772`),
   `pushInstance` records no id (`:985-1006`), and the panel and compact
   `<text>` nodes (`src/tui.tsx:502`, `:583`) declare no `onMouseDown`,
-  `onMouseUp`, `onMouseMove`, `onMouseOver` or `onMouseOut` and leave
+  `onMouseUp`, `onMouseMove`, `onMouseOver` or `onMouseOut`; all four
+  `<text>` nodes, the two R11 fallbacks (`:498`, `:579`) included, leave
   `selectable` at the host default `true`, so no instance, overflow or
   compact line is clickable, a click can start a text selection, and no
   hover highlight exists.
   Required: add `PanelRow.sessionID` for instance rows only; set
-  `selectable={false}` on both `<text>` nodes; hit-test `event.y − node.y`
+  `selectable={false}` on all four `<text>` nodes (panel `:502`, compact
+  `:583`, R11 fallbacks `:498`, `:579`); hit-test `event.y − node.y`
   against the rendered line order (title, rows, overflow); record the
-  resolved target on a `button === 0` press and act on release only when the
-  released line still resolves to the same target; re-resolve hover from the
-  stored line on every render; open an instance with
+  resolved target on a `button === 0` press; on every `up` clear the press
+  record and the hover index, and act only on a `button === 0` release when
+  the released line still resolves to the same target (a right or middle
+  release never acts, and a legacy release normalised to `0` is gated by
+  the recorded press); re-resolve hover from the stored line on every
+  render; open an instance with
   `context.ui.router.navigate({ type: "session", sessionID })` (no
   `tabs.focus`, R16's clicked-window rule), no-op when the id equals the slot
   input; open the picker with `showDetails(context)` from the overflow and
@@ -4185,7 +4208,7 @@ F24 are listed with their source rather than as requests for an answer.
   G18, G19, G20; F8's reference too), with no obligation text changed; §2's
   `context.ui.router.current()` source row was removed because no reader
   exists — opening a picked session is `tabs.focus` /
-  `router.navigate` (`src/tui.tsx:373-378`); and §R10 now describes the toggle
+  `router.navigate` (`src/tui.tsx:658-659`); and §R10 now describes the toggle
   as always registered with `enabled = options.compact === undefined`
   (`src/tui.tsx:820`), visible-but-disabled rather than unregistered. The
   Product R10 update ("disabled (but still shown in the palette)") settles the
@@ -4580,7 +4603,8 @@ F24 are listed with their source rather than as requests for an answer.
   `@opentui/core/chunk-node-7bcmqh18.js:23386-23472`), and
   `MouseEvent.y − Renderable.y` maps the event to a rendered line
   (`renderer.d.ts:159-164`, `Renderable.d.ts:254-255`). Hover is therefore
-  implemented, via `onMouseMove` + `onMouseOut` because `over`/`out` fire only
+  implemented, via `onMouseMove` + `onMouseOut`, with `onMouseUp` clearing on
+  release, because `over`/`out` fire only
   on renderable boundaries; the compact line uses `onMouseOver`/`onMouseOut`.
   **Pure payload:** `PanelRow.sessionID?: string`, set by `pushInstance`
   (`src/lib/collect.ts:985-1006`) and never by `pushRole` (`:967-984`); no TUI
@@ -4602,9 +4626,29 @@ F24 are listed with their source rather than as requests for an answer.
   acts only when the released line still resolves to it, and hover is
   re-resolved from the stored line on every render. F4: only a
   `button === 0` press is recorded. F5: `y` is cited at
-  `Renderable.d.ts:254-255` (`screenY` stays `:238-239`). F6: T67 asserts
+  `Renderable.d.ts:254-255` (`screenY` at `:239`, `screenX` at `:238`). F6: T67 asserts
   the exact ordered sequence `[undefined, "A1", "A2", "A3", "A4", "A5",
   "A6", "A7"]`. F7: the highlight is full width on instance lines and
   text-width on the overflow and compact lines (no cell is added). F8
   (pre-existing): the R10 toggle citation is `src/tui.tsx:820`, not
   `:513-518`.
+  **Revision round 2 (design review, F4, N1–N4; all accepted, none
+  declined).** F4: the release is button-gated too: every `up` clears the
+  press record and only a `button === 0` release acts, so a right or middle
+  release after a left press opens nothing; the SGR parser normalises a
+  legacy release code to `0` (`chunk-node-7bcmqh18.js:4531`), so the
+  recorded press still gates an isolated click. N1: the two R11 fallback
+  `<text>` nodes (`src/tui.tsx:498`, `:579`) also set
+  `selectable={false}`, joining the panel (`:502`) and compact (`:583`)
+  nodes, so a click on the inert fallback line cannot start a text
+  selection. N2: `onMouseUp` clears the hover index as well as the press
+  record, because a captured drag never delivers `out` to the panel
+  (`chunk-node-7bcmqh18.js:23427-23444`, `:23450-23456`), so `onMouseOut`
+  alone left a stale highlight after a drag released outside. N3:
+  `Renderable.screenY` is cited at `Renderable.d.ts:239` (line 238 is
+  `screenX`). N4 (pre-existing): the A.9 note cites `tabs.focus` /
+  `router.navigate` at `src/tui.tsx:658-659` (`openSession` at `:655-660`),
+  not `:373-378`, which is `FullPanel.resolveFrame`. **Fixtures:** T64–T67
+  are unchanged: the fixes are TUI event handling, not the pure payload, so
+  no `sessionID` value moves, and G28's required text carries them. **New
+  numbers:** none.
