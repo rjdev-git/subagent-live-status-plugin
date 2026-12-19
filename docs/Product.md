@@ -15,8 +15,8 @@ The sidebar renders a team panel whenever the host knows at least one
 subagent-capable agent. The panel never hides while that is true.
 
 - Title: `Project Team Members N/M` in the theme's base (white) colour.
-  `N` = roles with a working instance (including a temporarily working
-  built-in under R2's charter-mode exception); `M` = roles known — in
+  `N` = team roles with a working instance (R15: temporary rows of main or
+  built-in agents are not counted); `M` = roles known — in
   charter mode the `.opencode/agents` definitions only, so `M` is stable for
   the whole session even as temporary built-in rows appear and vanish; in
   built-in mode the counted built-in agents.
@@ -67,8 +67,9 @@ Rows carry:
 
 ## R3 — Instance rows
 
-One instance row per running child session of that role, across every tab
-of the current project (R14 replaces the earlier viewed-tab scope).
+One instance row per running session of that role, across every tab of the
+current project (R14 replaces the earlier viewed-tab scope; R15 removes the
+need for a parent session).
 
 - Indented under the role with tree glyphs `├` (more follow) and `└` (last).
   Unnumbered.
@@ -302,42 +303,50 @@ example a session Claude started); R14 fixes that in the team panel itself.
   subagents, so every running subagent shown in the panel can be opened
   from it. A grace-window row (R4) is a finished session and stays out of
   the picker, as R9 already says.
-- Parent sessions get no row except under R15 (a team agent run as a
-  top-level session), and there is no last-active fallback: with nothing
-  running, every role row is idle as before.
+- R15 extends this scope to sessions without a parent, and to agents
+  outside the team. There is no last-active fallback: with nothing running,
+  every role row is idle as before.
 - Removed: the `Active Sessions` section with its title, entries, overflow
   line and unavailable line, and the `sessions` option (an existing
   `sessions` key in a user's config is ignored, never an error).
 - Unchanged: row shapes and layout arithmetic (R5), colours, the 10-line
   body, placement, member selection (A.8), and model resolution (R8).
 
-## R15 — Team agents run as top-level sessions (human decision A.17)
 
-A top-level (parent) session whose agent is a team agent counts like a
-subagent session. This covers a coder, designer or reviewer started on its
-own, for example by `opencode run --agent coder` or by Claude, which has no
-parent session and so was invisible under R3 and R14.
+## R15 — Agents and their sessions, main agents included (human decision A.17)
 
-- Team agent: a member role of the panel's active member set (R2, A.8) —
-  in charter mode an agent defined in `.opencode/agents`; in built-in mode a
-  listed built-in. A built-in agent run as a top-level session in charter
-  mode gets no row (R2's temporary built-in row stays tied to dispatched
-  child sessions). Primary agents such as `build` and `plan` are not team
-  agents, so their top-level sessions stay hidden.
-- Effect: a running top-level session of a team agent behaves exactly like
-  a running child session of that role under R14 — the role row goes
-  working, an instance row (title, model per A.10, speed bar) appears, the
-  R4 grace window applies when it fails or is interrupted, it counts in
-  `N` of `Project Team Members N/M`, in the compact `sub N`, and in the
-  `/subagents` picker (R9), and R7 ordering and overflow include it.
-- Scope: the same as R14 — the session's `projectID` equals the current
-  project's id, archived sessions never count, and with no resolvable
-  project nothing shows.
-- Only a session that is itself running or in its R4 grace window shows. A
-  top-level team-agent session that finished successfully shows nothing.
-- Unchanged: every session that has a parent keeps R3/R14 behaviour; row
-  shapes and layout (R5); colours; version stays on the 1.6.0 line.
-- Open technical question for the design, not a requirement: whether the
-  host's session list reaches the TUI for sessions started by a separate
-  `opencode run` process. If it does not, the design flags it as a known
-  gap and the requirement stays as written.
+The panel answers "which agent is working on which session", whether the
+session is a parent or a child. It lists agents; each agent's running
+sessions sit under it, whichever kind of session they are.
+
+- Scope of sessions: any session of the current project (R14's project
+  resolution; other projects, archived sessions and an unresolvable project
+  never count), in any tab, with or without a parent, that is running or
+  inside its R4 grace window. A session with no agent id, or whose agent is
+  not in the host's agent list, gets no row. A successfully finished
+  session shows nothing.
+- Rows: the team roles (R2, A.8) always, as today. In addition, any other
+  agent that has an in-scope session gets a temporary row for as long as it
+  has one — main agents such as `build` and `plan`, and in charter mode
+  the built-in agents, whether the session is a child or a top-level one.
+  Agents marked `hidden` (background helpers) never get a row.
+- Temporary rows: ordered, numbered and folded like working roles (R7);
+  coloured by the agent's colour, else the theme's success green; a
+  built-in keeps its `[built-in]` tag (A.9); a main agent's row has no
+  model text, so its instance rows show their model (A.10, unknown role
+  baseline). The row disappears when its last session ends, as the R2
+  built-in exception already does.
+- Instance rows: unchanged shape (R3, R5, R6) — title, model when it
+  differs from the role's, speed bar. A role with several sessions lists all
+  of them, parent and child alike, oldest first.
+- Counting: `N` and `M` in `Project Team Members N/M` count team roles
+  only; temporary rows never count in either. The compact `sub N` counts
+  every in-scope running session, main-agent sessions included. The
+  `/subagents` picker (R9) lists the same running sessions, main-agent
+  sessions included.
+- Unchanged: layout arithmetic (R5), the 10-line body and overflow (R7),
+  placement, member selection (A.8), model resolution (R8), failure
+  handling (R11).
+- Known limit: jobs started with `opencode run --standalone` use a private
+  server a TUI never sees; every other launch shares the background service
+  and is visible (checked on OpenCode 2.6.4).
