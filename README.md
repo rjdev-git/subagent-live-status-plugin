@@ -10,7 +10,17 @@ When your main agent hands work to subagents, OpenCode hides what they are doing
 
 It is most useful when your subagents run on different models from your main agent: you can confirm at a glance that each one is using the model you configured, without opening its session.
 
-<img src="./opencode.png" alt="OpenCode sidebar showing the subagent team panel" width="70%" />
+<p>
+  <img src="./docs/images/panel-working.png" alt="Sidebar with the team panel and Active Sessions while subagents are working" width="38%" />
+  &nbsp;
+  <img src="./docs/images/panel-idle.png" alt="Sidebar when nothing is running: idle roles and the last active session" width="38%" />
+</p>
+
+Left: subagents at work. Right: nothing running. Both images come from the plugin's own layout code fed with sample sessions, at the default 35-cell width. Colours follow your OpenCode theme and each agent's `color`.
+
+And this is how it sits in a real OpenCode window (screenshot from 1.4.x, before Active Sessions existed):
+
+<img src="./opencode.png" alt="OpenCode window with the team panel in the sidebar" width="70%" />
 
 Version in this repo: `1.5.0`. Latest on npm: see the badge above. The Active Sessions section arrives with `1.5.0`; until that version is published, npm installs get `1.4.6` without it.
 
@@ -30,31 +40,35 @@ Then run `/reload` in OpenCode, or restart it. OpenCode fetches the package from
 
 The panel appears in the sidebar as soon as OpenCode knows at least one subagent. Type `/subagents` to open the picker. To change where the panel sits, bind a key, or shrink it, see [Configuration](#configuration).
 
-## What you see
+## User guide
+
+A typical session: you ask your main agent for something, it dispatches subagents, and the sidebar shows each one appear under its role with its model and a live speed bar. Glance at the colours to see who is working, at the model to check it is the one you configured, and at the boxes to see whether it is producing or stalled. Type `/subagents` to jump into any running subagent's session. When the work finishes, the rows fold away and Active Sessions shows the last session you worked in.
 
 ### Team panel
 
 The panel is a tree. Each top-level row is a subagent role (an agent definition); each running instance of that role nests under it with its session title, its model (only when it differs from the role's model), and a speed bar.
 
 ```text
-Project Team Members 1/5
-  1.explore      [built-in]
-  ├ Inspect… Go/Grok 4.7       ▓▓▓▓░
-  └ Audit r…                   ▓░░░░
-  2.reviewer     Go/Kimi K3.1
-  3.qa           Go/Kimi K3.1
-  4.writer       Claude/Sonnet 4.5
-  5.research     Go/Kimi K3.1
+Project Team Members 2/4
+ 1.coder        Go/GLM-5.3
+ ├ Implement sessions panel   ▓▓▓▓░
+ └ Add bou… Go/Grok 4.7       ▓▓░░░
+ 2.explore      [built-in]
+ └ Inspect repo layout        ▓░░░░
+ 3.code-review… Go/Kimi K3.1
+ └ Review collect.ts diff     ░░░░░
+ 4.design-revi… Go/Kimi K3.1
+ 5.designer     Claude/Sonnet 4.5
 ```
 
 Reading it:
 
-- `1/5` in the title means 1 role is working out of 5 known roles.
+- `2/4` in the title means 2 roles are working out of the 4 defined in `.opencode/agents`. The temporary `explore` row is not counted in the 4.
 - A grey role is idle. A coloured role has at least one running instance; the colour comes from the agent definition's `color`, or the theme's success green when none is set.
 - `├` and `└` rows are running instances, one per child session, for the tab you are viewing.
 - `[built-in]` marks one of OpenCode's built-in agents (such as `explore`) rather than one of your own definitions. Its role row shows no model; its instance rows do.
-- An instance's model is shown only when it carries information: when the session runs on a different model from its role's definition (for example a per-session override), or when the model is unknown. In the example, the first `explore` instance runs Grok and the second runs the role's default.
-- A finished instance disappears at once. A failed or interrupted one stays for 30 seconds in the theme's warning colour, then folds back into its role.
+- An instance's model is shown only when it carries information: when the session runs on a different model from its role's definition (for example a per-session override), or when the model is unknown. In the example, the second `coder` instance was started on Grok instead of the role's GLM, so its model is shown; the first runs the role's default, so its title gets the space.
+- A finished instance disappears at once. A failed or interrupted one stays for 30 seconds in the theme's warning colour, then folds back into its role. In the example, `code-reviewer` just failed.
 - The body holds 10 lines. Anything beyond folds into one line, `+2 more · /subagents`, and a role is never split from its instances.
 
 Roles with running instances come first, longest-running first; idle roles follow alphabetically.
@@ -75,14 +89,19 @@ The speed bar measures the instance's own output: output tokens divided by the t
 Below the team panel, a second section lists the running sessions of the current OpenCode project. Unlike the team panel, it covers all tabs, and it includes your top-level (parent) sessions as well as subagent sessions. Each entry is the session title with its model on a `└` line beneath; a running child session nests under its nearest running ancestor.
 
 ```text
-Active Sessions 2
-Fix Safari export button
-└ Go/Kimi K3.1
-  Inspect repo
+Active Sessions 6
+Ship Active Sessions (R13)
+└ Claude/Sonnet 4.5
+  Implement sessions panel
+  └ Go/GLM-5.3
+  Add boundary fixtures
   └ Go/Grok 4.7
++3 more
 ```
 
-When nothing is running, the section shows the single most recently active session in grey, titled `Active Sessions · last active`. Archived sessions never appear. The body holds 6 lines (3 sessions); more sessions fold into `+N more`, where N counts sessions. Entries are not clickable. Set `sessions: false` to hide the section; compact mode hides it too.
+The count says 6 sessions are running in the project; 3 fit in the 6-line body and the rest fold into `+3 more`. One of those is a session in another tab (`Fix Safari export button`), which the team panel above does not show because it is scoped to the tab you are viewing.
+
+When nothing is running, the section shows the single most recently active session in grey, titled `Active Sessions · last active` (right-hand image above). Archived sessions never appear. The body holds 6 lines (3 sessions); more sessions fold into `+N more`, where N counts sessions. Entries are not clickable. Set `sessions: false` to hide the section; compact mode hides it too.
 
 ### Compact mode
 
@@ -196,6 +215,7 @@ src/lib/collect.ts       pure view model: role tree, model resolution, layout
 src/lib/collect.test.ts  unit tests for the view model
 docs/Product.md          numbered requirements (R1-R13), the behaviour contract
 docs/design.md           design that implements the requirements
+docs/images/             README images
 AGENTS.md                how changes flow through the role pipeline
 ```
 
