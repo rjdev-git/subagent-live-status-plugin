@@ -10,17 +10,15 @@ When your main agent hands work to subagents, OpenCode hides what they are doing
 
 It is most useful when your subagents run on different models from your main agent: you can confirm at a glance that each one is using the model you configured, without opening its session.
 
+<img src="./docs/images/opencode-window.png" alt="OpenCode with three subagents running: the team panel and Active Sessions in the sidebar" width="85%" />
+
 <p>
-  <img src="./docs/images/panel-working.png" alt="Sidebar with the team panel and Active Sessions while subagents are working" width="38%" />
+  <img src="./docs/images/panel-working.png" alt="Team panel and Active Sessions while three subagents are working" width="44%" />
   &nbsp;
-  <img src="./docs/images/panel-idle.png" alt="Sidebar when nothing is running: idle roles and the last active session" width="38%" />
+  <img src="./docs/images/panel-idle.png" alt="Team panel and Active Sessions when nothing is running" width="44%" />
 </p>
 
-Left: subagents at work. Right: nothing running. Both images come from the plugin's own layout code fed with sample sessions, at the default 35-cell width. Colours follow your OpenCode theme and each agent's `color`.
-
-And this is how it sits in a real OpenCode window (screenshot from 1.4.x, before Active Sessions existed):
-
-<img src="./opencode.png" alt="OpenCode window with the team panel in the sidebar" width="70%" />
+Real captures from OpenCode 2.6.4 with plugin 1.5.0, in a project with four agent definitions. Top and left: the main agent has dispatched two `code-reviewer` instances and one `designer` instance (the demo subagents only sleep, so their speed bars stay empty). Right: nothing running, so every role is grey and Active Sessions shows the last active session. Colours follow your OpenCode theme and each agent's `color`.
 
 Version in this repo: `1.5.0`. Latest on npm: see the badge above. The Active Sessions section arrives with `1.5.0`; until that version is published, npm installs get `1.4.6` without it.
 
@@ -101,7 +99,7 @@ Ship Active Sessions (R13)
 
 The count says 6 sessions are running in the project; 3 fit in the 6-line body and the rest fold into `+3 more`. One of those is a session in another tab (`Fix Safari export button`), which the team panel above does not show because it is scoped to the tab you are viewing.
 
-When nothing is running, the section shows the single most recently active session in grey, titled `Active Sessions · last active` (right-hand image above). Archived sessions never appear. The body holds 6 lines (3 sessions); more sessions fold into `+N more`, where N counts sessions. Entries are not clickable. Set `sessions: false` to hide the section; compact mode hides it too.
+When nothing is running, the section shows the single most recently active session in grey, titled `Active Sessions · last active` (right-hand capture above). Archived sessions never appear. The body holds 6 lines (3 sessions); more sessions fold into `+N more`, where N counts sessions. Entries are not clickable. Set `sessions: false` to hide the section; compact mode hides it too.
 
 ### Compact mode
 
