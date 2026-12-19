@@ -299,7 +299,9 @@ example a session Claude started); R14 fixes that in the team panel itself.
   roles project-wide, ordering and overflow (R7) run over the project-wide
   set, and compact mode's `sub N` counts running subagents project-wide.
 - The `/subagents` picker (R9) lists the same project-wide running
-  subagents, so a subagent shown in the panel can always be opened from it.
+  subagents, so every running subagent shown in the panel can be opened
+  from it. A grace-window row (R4) is a finished session and stays out of
+  the picker, as R9 already says.
 - Parent sessions never get a row (unchanged from R3), and there is no
   last-active fallback: with nothing running, every role row is idle as
   before.
