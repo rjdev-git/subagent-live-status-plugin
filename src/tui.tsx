@@ -16,13 +16,10 @@ import {
   DEFAULT_WIDTH,
   GRACE_MS,
   GRACE_TICK_MS,
-  SESSIONS_MORE_TEXT,
-  SESSIONS_UNAVAILABLE_TEXT,
   UNKNOWN_MODEL,
+  activeProjectID,
   barFill,
   barTone,
-  cellWidth,
-  clip,
   collect,
   debugDumpPath,
   elapsed,
@@ -34,15 +31,12 @@ import {
   pickerTitle,
   resolveCellPx,
   rowWidth,
-  sessionsPanel,
   speedTps,
   type AgentInfo,
   type MemberSet,
   type PanelRow,
   type RunningSubagent,
   type RuntimeMetrics,
-  type SessionsEntry,
-  type SessionsView,
   type Sources,
   type WidthProbe,
 } from "./lib/collect"
@@ -71,8 +65,6 @@ type Placement = "sidebar.content" | "sidebar.footer" | "prompt.footer"
 type Options = {
   placement: Placement
   compact?: boolean
-  /** R13: Active Sessions on unless `sessions: false`. */
-  sessions: boolean
   bind?: string
   width: number
   /** CSS pixels per cell for width detection (C37). */
@@ -92,7 +84,6 @@ function readOptions(context: Context): Options {
   return {
     placement,
     compact: typeof raw.compact === "boolean" ? raw.compact : undefined,
-    sessions: raw.sessions !== false,
     bind: typeof raw.bind === "string" ? raw.bind : undefined,
     width: typeof raw.width === "number" && raw.width > 0 ? raw.width : DEFAULT_WIDTH,
     cellPx: resolveCellPx(raw.cellPx),
@@ -114,11 +105,15 @@ function sources(context: Context, members?: MemberSet, sessionID?: string): Sou
     models: context.data.location.model.list(location) ?? [],
     providers: context.data.location.provider.list(location) ?? [],
     members,
-    // R13 (F42): the viewed session is step 1 of the active project id; the
-    // location directory is step 2. The project list is read in the section's
-    // own guard so its failure cannot discard the team view.
+    // R14 (F42): the viewed session is step 1 of the active project id; the
+    // location directory and the project list are step 2. The panel, the
+    // compact count and the picker all read this one scope.
     viewedSessionID: sessionID,
     locationDirectory: location.directory,
+    projects: (context.data.project.list() ?? []).map((project) => ({
+      id: project.id as string,
+      canonical: project.canonical as string,
+    })),
   }
 }
 
@@ -174,17 +169,18 @@ function debugLine(path: string, entry: unknown) {
 
 /**
  * Temporary diagnostic: the exact host shape behind the speed bar. One line per
- * recompute with every session in scope, its messages, and the derived speed.
+ * recompute with every in-scope session, its messages, and the derived speed.
  */
-function debugDump(data: Sources, sessionID: string | undefined, path: string) {
+function debugDump(data: Sources, path: string) {
   try {
-    const scope = sessionID ? data.sessions.root(sessionID) : undefined
+    const projectID = activeProjectID(data)
     const sessions = (data.sessions.list() ?? [])
       .filter(
         (session) =>
           session.parentID !== undefined &&
-          scope !== undefined &&
-          data.sessions.root(session.id) === scope,
+          projectID !== undefined &&
+          session.projectID === projectID &&
+          session.time?.archived === undefined,
       )
       .map((session) => {
         const messages = data.sessions.message?.list(session.id) ?? []
@@ -282,8 +278,8 @@ function readInstances(
   debug?: string,
 ) {
   const data = sources(context, members, sessionID)
-  const rows = sessionID ? collect(data, sessionID) : []
-  if (debug) debugDump(data, sessionID, debug)
+  const rows = collect(data)
+  if (debug) debugDump(data, debug)
   for (const row of rows) void syncSession(context, row.sessionID, bump)
   // F40: the guard set keeps only ids the host still lists, so a long-running
   // TUI does not accumulate dead sessions. Runs after the pass reads the list.
@@ -326,53 +322,22 @@ type GoodView = ReturnType<typeof panel>
 
 /**
  * Per-activation render state shared by the full-mode panel and the compact
- * line: the last good views (R11, one per section), the last running count
- * (the compact fallback), the adopted width, and the last reported failure
- * (one toast per message, deduplicated per section).
+ * line: the last good view, the last counts, and the last reported failure
+ * (one toast per message).
  */
 type GoodState = {
   view?: GoodView
-  sessions?: SessionsView
-  /** R13: the width the retained `sessions` view was built at. */
-  sessionsWidth?: number
-  width?: number
   running?: number
   total?: number
   failure?: string
-  sessionsFailure?: string
 }
 
-/** R11: one toast per distinct message, deduplicated per section. */
-function reportFailure(
-  state: GoodState,
-  key: "failure" | "sessionsFailure",
-  error: unknown,
-  context: Context,
-) {
+/** R11: one toast per distinct message. */
+function reportFailure(state: GoodState, error: unknown, context: Context) {
   const message = error instanceof Error ? error.message : String(error)
-  if (message === state[key]) return
-  state[key] = message
+  if (message === state.failure) return
+  state.failure = message
   context.ui.toast.show({ message })
-}
-
-/** R13: pads one section line to the adopted width after the §1.3 clip. */
-function padLine(text: string, width: number): string {
-  const shown = clip(text, width)
-  return `${shown}${" ".repeat(Math.max(0, width - cellWidth(shown)))}`
-}
-
-/** R13 entry colour: muted for the last-active fallback, else agent/success. */
-function entryColor(theme: ResolvedTheme, entry: SessionsEntry): RGBA | string {
-  if (entry.state === "last") return theme.text.muted
-  if (entry.agentColor) {
-    // An unparseable colour is data, not a plugin error (R11).
-    try {
-      return parseColor(entry.agentColor)
-    } catch {
-      return theme.text.feedback.success.base
-    }
-  }
-  return theme.text.feedback.success.base
 }
 
 /**
@@ -388,7 +353,6 @@ function FullPanel(props: {
   width: () => number
   cellPx: () => number
   members: () => MemberSet | undefined
-  sessions: boolean
   debug?: string
   state: GoodState
   lastAccepted: () => number | undefined
@@ -427,9 +391,7 @@ function FullPanel(props: {
   })
 
   // Source reads and view building share one guard: a thrown error keeps the
-  // last good views, reports once per message, and never blanks the slot (R11).
-  // Each of the two sections is then built in its own guard, so a throw in one
-  // never discards the other's view from the same pass (R11, R13).
+  // last good view, reports once per message, and never blanks the slot (R11).
   const guarded = createMemo(() => {
     props.tick()
     beat()
@@ -489,7 +451,6 @@ function FullPanel(props: {
         props.lastAccepted(),
       )
       props.accept(accepted)
-      props.state.width = W
       const { data, rows: runningRows } = readInstances(
         props.context,
         props.sessionID,
@@ -498,81 +459,22 @@ function FullPanel(props: {
         props.debug,
       )
 
-      // Team panel, its own guard.
-      try {
-        const view = panel(
-          data,
-          props.sessionID,
-          W,
-          BODY_MAX_LINES,
-          Date.now(),
-          GRACE_MS,
-          dynamic,
-        )
-        // Compact counts running subagents; the title counts roles with a
-        // working instance. Two fields, two derivations, never one shared
-        // value (R1).
-        props.state.running = runningRows.length
-        props.state.total = view.total
-        props.state.failure = undefined
-        props.state.view = view
-      } catch (error) {
-        reportFailure(props.state, "failure", error, props.context)
-      }
-
-      // Active Sessions section, its own guard (R11, R13). The project list is
-      // a cache read inside this guard: no sync is issued (F42). A disabled
-      // section reads nothing and clears any remembered failure.
-      if (props.sessions) {
-        try {
-          const projects = (props.context.data.project.list() ?? []).map((project) => ({
-            id: project.id as string,
-            canonical: project.canonical as string,
-          }))
-          const section = sessionsPanel({ ...data, projects }, W)
-          props.state.sessionsFailure = undefined
-          props.state.sessions = section
-          // The retained view's own width: after a resize plus a failure its
-          // lines must still share one W (R13).
-          props.state.sessionsWidth = section === undefined ? undefined : W
-        } catch (error) {
-          reportFailure(props.state, "sessionsFailure", error, props.context)
-        }
-      } else {
-        props.state.sessionsFailure = undefined
-        props.state.sessions = undefined
-        props.state.sessionsWidth = undefined
-      }
-
-      return {
-        team: props.state.view,
-        sessions: props.state.sessions,
-        sessionsWidth: props.state.sessionsWidth,
-        width: W,
-        sessionsFailed: props.state.sessionsFailure !== undefined,
-      }
+      const view = panel(data, W, BODY_MAX_LINES, Date.now(), GRACE_MS, dynamic)
+      // Compact counts running subagents; the title counts roles with a
+      // working instance. Two fields, two derivations, never one shared
+      // value (R1).
+      props.state.running = runningRows.length
+      props.state.total = view.total
+      props.state.failure = undefined
+      props.state.view = view
+      return view
     } catch (error) {
-      reportFailure(props.state, "failure", error, props.context)
-      // A throw before the section guard (for example `sources()` or
-      // `rowWidth`) never reaches the section's own catch. The section still
-      // owes its C62 line, so record the same message for it without a second
-      // toast: R11 allows one host toast per message.
-      if (props.sessions && props.state.sessions === undefined) {
-        props.state.sessionsFailure =
-          error instanceof Error ? error.message : String(error)
-      }
-      return {
-        team: props.state.view,
-        sessions: props.state.sessions,
-        sessionsWidth: props.state.sessionsWidth,
-        width: props.state.width ?? DEFAULT_WIDTH,
-        sessionsFailed: props.state.sessionsFailure !== undefined,
-      }
+      reportFailure(props.state, error, props.context)
+      return props.state.view
     }
   })
 
-  const pass = () => guarded()
-  const view = () => pass().team
+  const view = () => guarded()
 
   // A failed row expires on a clock, not on an event: tick once per second
   // for as long as any row sits inside the 30s grace window.
@@ -621,41 +523,6 @@ function FullPanel(props: {
             </text>
           </Show>
         )}
-      </Show>
-      {/* R13: the Active Sessions section renders in the same slot, below the
-          team panel, with its own visibility (independent of `total`) and its
-          own R11 guard state. Compact mode never reaches this component. */}
-      <Show when={props.sessions}>
-        <Show when={pass().sessions}>
-          {(current) => (
-            <text wrapMode="none">
-              <span style={{ fg: theme.text.base } as never}>{current().title}</span>
-              <For each={current().entries}>
-                {(entry) => (
-                  <>
-                    <br />
-                    <Seg fg={entryColor(theme, entry)}>{entry.titleLine}</Seg>
-                    <br />
-                    <Seg fg={entryColor(theme, entry)}>{entry.modelLine}</Seg>
-                  </>
-                )}
-              </For>
-              <Show when={current().more > 0}>
-                <br />
-                <Seg fg={theme.text.muted}>
-                  {/* The retained view keeps the width it was built at, so a
-                      resize plus a failure cannot mix two W values. */}
-                  {padLine(SESSIONS_MORE_TEXT(current().more), pass().sessionsWidth ?? pass().width)}
-                </Seg>
-              </Show>
-            </text>
-          )}
-        </Show>
-        <Show when={pass().sessions === undefined && pass().sessionsFailed}>
-          <text fg={theme.text.muted}>
-            {padLine(SESSIONS_UNAVAILABLE_TEXT, pass().width)}
-          </text>
-        </Show>
       </Show>
     </>
   )
@@ -724,7 +591,6 @@ function Status(props: {
   width: () => number
   cellPx: () => number
   members: () => MemberSet | undefined
-  sessions: boolean
   debug?: string
   frameOf?: () => PanelFrame
 }) {
@@ -758,7 +624,6 @@ function Status(props: {
         width={props.width}
         cellPx={props.cellPx}
         members={props.members}
-        sessions={props.sessions}
         debug={props.debug}
         state={state}
         lastAccepted={() => lastAccepted}
@@ -794,7 +659,7 @@ function describe(row: RunningSubagent) {
 }
 
 async function showDetails(context: Context, query?: string) {
-  // The picker is global: all running child sessions, not scoped to one tab.
+  // R9/R14: the picker lists the project-wide running set, never one tab's.
   const rows = filterRows(collect(sources(context)), query)
   if (rows.length === 0) {
     await context.ui.dialog.alert({
@@ -923,7 +788,6 @@ export default Plugin.define({
         width={() => options.width}
         cellPx={() => options.cellPx}
         members={members}
-        sessions={options.sessions}
         debug={options.debug}
         frameOf={frameOf}
       />
