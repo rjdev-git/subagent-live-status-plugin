@@ -1,7 +1,7 @@
 # Design — subagent-live-status-plugin
 
-Binding design for R1–R14 of `docs/Product.md`; R13 is superseded by R14
-(human decision A.16). `docs/Product.md` is the
+Binding design for R1–R15 of `docs/Product.md`; R13 is superseded by R14
+(human decision A.16), and R15 is A.17. `docs/Product.md` is the
 contract; this document is how the contract is realised. Precedence:
 `docs/Product.md` > this document > code. Requirement sections restate the
 contract numbers; §6 is the single place where those numbers are bound to
@@ -11,7 +11,7 @@ Implementation split:
 
 | Layer | File | Owns |
 | --- | --- | --- |
-| pure view model | `src/lib/collect.ts` | role/instance selection, project-wide instance scope (R14), ordering, model resolution, clipping, bar arithmetic, grace state, numbering, overflow |
+| pure view model | `src/lib/collect.ts` | role/instance selection, project-wide instance scope (R14, R15), ordering, model resolution, clipping, bar arithmetic, grace state, numbering, overflow |
 | TUI | `src/tui.tsx` | host sources, theme colours, glyph rendering, 1 s ticker, slots, commands, picker, one guarded panel render |
 | bootstrap | `src/index.ts` | plugin registration only |
 
@@ -24,24 +24,33 @@ testable from plain data.
   Asian Wide/Fullwidth code point is 2 cells, a combining mark is 0 cells.
   Every clip and pad in this document is measured in cells, not in UTF-16
   code units. The ellipsis `…` is 1 cell.
-- **Role** — one entry of the panel's active **member set** (R2, A.8): in
-  charter mode the visible `.opencode/agents` definitions, in built-in mode the
-  visible host built-ins. A visible built-in with an in-scope instance under a
-  charter member set is a **temporary role**; it is a role only while it has an
-  instance (§2.1).
+- **Team role** / **Role** — one entry of the panel's active **member set**
+  (R2, A.8): in charter mode the visible `.opencode/agents` definitions, in
+  built-in mode the visible host built-ins. A **temporary role** is any other
+  non-hidden agent of the live agent list that has at least one in-scope
+  instance; it is a role only while it has one (§2.1, A.17). The unqualified
+  **role** in this document means either kind; **team role** means the member
+  set, the only kind counted by `M` and `N` (R1, R15).
+- **Main agent** — a live agent with `mode === "primary"` (`build`, `plan`). It
+  is never a team role (R2's member filter excludes primary agents) but it can
+  own a temporary row (R15).
 - **Built-in role** — a role whose id is in `BUILTIN_AGENT_IDS` (C32), in
   either mode. Its row shows no model label: the model slot holds the tag
   `[built-in]` (`BUILTIN_TAG_TEXT`, C33, C34, A.9). Built-in-ness is carried by
   the head text; it is not a row field.
 - **Role baseline model** — the role's own resolved model for the A.10
   comparison: the section definition's `agent.model` (the snapshot member, or
-  the live entry for a temporary built-in), rendered by the same short-label
-  rule as an instance and mapped to `UNKNOWN_MODEL` when the definition has
-  none. It is a comparison operand only: it never prints on a built-in row
-  (A.9) and never takes the role field cap or the role field width (C35).
-- **Instance** — one child session that belongs to a role, including a
+  the live entry for a temporary role), rendered by the same short-label rule
+  as an instance and mapped to `UNKNOWN_MODEL` when the definition has none.
+  A temporary row of a **main agent** (`mode === "primary"`) uses
+  `UNKNOWN_MODEL` as its baseline even when its definition has a model,
+  because its role row prints no model text (R15, A.17). It is a comparison
+  operand only: it never prints on a built-in row (A.9) and never takes the
+  role field cap or the role field width (C35).
+- **Instance** — one in-scope session that belongs to a role, including a
   temporary role, and is either running (**active**) or inside the failure
-  grace window (**grace**).
+  grace window (**grace**). R15 removed the child-only restriction: a parent
+  session is an instance exactly like a child.
 - **Body** — the role and instance lines under the title. The title and the
   overflow line are not body lines.
 - **Speed (`tps`)** — output tokens per second of one instance, computed from
@@ -54,8 +63,8 @@ testable from plain data.
     rows: Array<{ head: string; filled?: number; tps?: number;
                   state: "idle" | "active" | "grace"; agentColor?: string }>
     more: number        // folded body lines
-    working: number     // roles with an active instance (N), temporary roles included
-    total: number       // roles known (M): member roles only
+    working: number     // team roles with an active instance (N)
+    total: number       // team roles known (M)
     mode: "charter" | "builtin"   // member-selection snapshot (A.8)
   }
   ```
@@ -78,10 +87,9 @@ testable from plain data.
   instance row carries `filled = 0` with muted boxes and `tps === undefined`
   (a finished session has no live speed, F18). Role rows carry neither field;
   no role-level speed is derived.
-- `total` is `M` (R1): the member-set size, fixed by the snapshot. `working`
-  is `N`; it includes a temporarily working built-in while `total` does not, so
-  `N` can exceed `M` (`2/1`: one member and one temporary role working, one
-  member known) in charter mode (A.8).
+- `total` is `M` (R1): the team-role count, fixed by the snapshot. `working`
+  is `N`: team roles with an active instance only. A temporary row never counts
+  in either, so `N <= M` always; the pre-R15 `2/1` example is retired (A.17).
 - The team panel renders while `total > 0`; at `total = 0` it renders
   nothing. With no team panel there is no `<text>` node `P`, so C51 yields
   `undefined` (rung 1 unavailable) and C53 can never be stable; the pass
@@ -94,11 +102,15 @@ testable from plain data.
   project whose `canonical` matches the current location directory (exact
   match first, then the longest path-boundary prefix), else `undefined`
   (R3, §2, F42).
-- **In-scope session (R14)** — a child session (`parentID` set) whose
-  `projectID` equals the active project id and whose `time.archived` is
-  unset. It is the team panel's instance universe, read across every tab; an
-  undefined active project id makes it empty, and a parent session is never
-  in it. Running or grace is decided afterwards (§R3).
+- **In-scope session (R14, R15)** — a session whose `projectID` equals the
+  active project id and whose `time.archived` is unset. It is the team panel's
+  instance universe, read across every tab; an undefined active project id
+  makes it empty. R15 removed the child-only restriction, so `parentID` is not
+  a scope input. Running or grace is decided afterwards (§R3).
+- **Attributable session** — an in-scope session whose `agent` id names a team
+  role or a non-hidden agent of the live list. Only an attributable session can
+  become an instance row; a missing agent id, an unknown id, or a hidden agent
+  has no row (R15, §R3).
 
 ## R1 — Always-visible team panel
 
@@ -106,22 +118,25 @@ Sidebar team panel, visible whenever the host knows at least one
 subagent-capable agent (the R2 member set; see F7).
 
 - Title: `Project Team Members N/M` in the theme's base (white) colour.
-  `N` = roles with a working instance (`view.working`), including a
-  temporarily working built-in; `M` = roles known (`view.total`), the
-  member-set size. In charter mode `M` is the visible `.opencode/agents`
-  definitions only and is stable for the whole session while temporary
-  built-in rows come and go (§2.1, A.8). A temporary built-in counts in `N`
-  but not in `M`, so `N` can exceed `M` (`2/1`); that is valid and intended.
+  `N` = team roles with a working instance (`view.working`); `M` = team roles
+  known (`view.total`), the member-set size. In charter mode `M` is the
+  visible `.opencode/agents` definitions only and is stable for the whole
+  session while temporary rows come and go (§2.1, A.8). A temporary row counts
+  in neither `N` nor `M` (R15, A.17), so `N <= M`; the pre-R15 `2/1` example is
+  retired.
 - Visibility follows `total`: a charter member set with no visible definition
-  gives `0/0`, which renders nothing, even if a temporary built-in is running
-  (F27). The panel never hides while `total > 0`.
+  gives `0/0`, which renders nothing, even if a temporary row is running
+  (F27; R15 changes no visibility rule). The panel never hides while
+  `total > 0`.
 - Placement: `sidebar.content` by default; `sidebar.footer` and
   `prompt.footer` selectable. Any other configured value falls back to
   `sidebar.content`.
 - Body: maximum 10 lines, excluding the title and the overflow line.
 - `compact` mode replaces the title + body + overflow with the single line
-  `sub N`, where N = running subagent count in the panel's scope (project-wide,
-  R14). Compact is rendered whenever `total > 0`; it is not an additional line.
+  `sub N`, where N = the number of in-scope running sessions in the panel's
+  scope (project-wide, R14; parent sessions and main-agent sessions included,
+  R15), i.e. `collect()`'s length. Compact is rendered whenever `total > 0`;
+  it is not an additional line.
 
 Rendered height of the team panel: `1 + rows.length + (more > 0 ? 1 : 0)`
 lines in full mode, `1` line in compact mode. R1 fixes a colour for the
@@ -131,8 +146,10 @@ is raised as F15; it is not settled here.
 
 ## R2 — Role rows
 
-One row per member role, plus a temporary row for a charter-mode builtin
-while it has instances (A.8). Membership is a snapshot, not a live list: the
+One row per team role, plus a temporary row for any other non-hidden live
+agent while it has instances (R15, A.17; this generalises A.8's charter-mode
+exception instead of keeping a second mechanism). Membership is a snapshot,
+not a live list: the
 mode and the member roles are decided once per location on its first render
 from `context.data.location.agent.list(location)` (§2.1). Every member is
 filtered by the shared rule: not `hidden`, and `mode !== "primary"` (`mode`
@@ -145,28 +162,42 @@ included).
   host.
 - **Built-in mode** — chosen when the host list holds no non-builtin agent.
   Member rows are the visible builtin agents (`BUILTIN_AGENT_IDS`, C32).
-- **Charter-mode exception** — a visible builtin that is not a member gets a
-  temporary role row only while it has at least one in-scope instance (active
-  or grace, §R3); the row disappears with its last instance (§R3/R4, §2.1).
-  A non-builtin id absent from the snapshot never gets a row, running or not.
+- **Temporary rows (R15, A.17)** — any agent id that is not a team role,
+  appears in the live agent list, is not `hidden`, and has at least one
+  in-scope instance (active or grace, §R3) gets a temporary role row. Mode is
+  not a filter: a main agent (`mode === "primary"`), a non-member custom
+  agent, and a built-in all qualify, in charter and built-in mode alike. The
+  row disappears with its last instance (§R3/R4, §2.1). A hidden id never
+  gets a row, and neither does a session with no agent id; a **non-member**
+  id absent from the live list gets no row, running or not. Team-role
+  membership is decided first from the snapshot, so a member keeps its row
+  and its instances even when the live list no longer contains it (A.8, F44).
 - **Built-in tag (A.9)** — a built-in role shows no model label. Its model
   slot carries `BUILTIN_TAG_TEXT` (`[built-in]`, 10 cells, C33) beside the
-  role name, in both modes: temporary built-in rows under a charter member
-  set and permanent built-in rows in built-in mode (C34). The tag replaces the
+  role name, in every mode and for both temporary and permanent rows (C34).
+  The tag replaces the
   role row's model field only: it holds even when the host resolves a
   definition model for that agent (R8 step 2 still serves instance
   resolution). A member row of a non-builtin agent keeps the existing model
   rule unchanged. An instance row of a built-in keeps its model label (shown
   per A.10) and never carries the tag (§5, A.9).
+- **Main-agent row (R15)** — a temporary row whose agent is primary
+  (`mode === "primary"`) prints no model text: a non-built-in main agent gets
+  a blank model field (spaces), exactly like a role with no defined model, and
+  its A.10 baseline is `UNKNOWN_MODEL`, so its instance rows show their
+  resolved model. A built-in main agent keeps the `[built-in]` tag (A.9 wins
+  over the blank rule).
 - Row: two-digit number (` 1.`, `20.`), agent name (dynamic path: the full
   proportional name field, clipped with `…` only beyond it; fallback path:
   max 9 cells, clipped with `…`), the agent definition's model as the short
   `Provider/Model` label, an agent with no defined model shows blank model
-  cells. A built-in role row shows the tag in that slot instead (A.9).
+  cells. A built-in role row shows the tag in that slot instead (A.9); a
+  non-built-in temporary main-agent row shows blank model cells even when its
+  definition has a model (R15).
 - Role rows carry no speed bar (A.14): no boxes, no separator, and no
   role-level `tps`. The name and model fields use the former box columns, so a
   role head is `W` cells and its model text reaches the row's last column.
-- Idle state: grey (`theme.text.muted`), no boxes. Only member rows can be
+- Idle state: grey (`theme.text.muted`), no boxes. Only team roles can be
   idle; a temporary role is never idle.
 - Working state: the colour defined on the agent definition, falling back to
   the theme's success green. A temporary row uses exactly this rule.
@@ -182,17 +213,18 @@ row's model field is blank (spaces) when
 holds the tag instead and `agent.model` is never read for that row (C34);
 the name clip is confined to the derived name field (`ROLE_NAME_CELLS` on the
 fallback path, `N` on the dynamic path) and cannot consume the tag
-slot (C5, C48, A.9). `view.total` counts the member
+slot (C5, C48, A.9). `view.total` counts the team
 rows only, including rows folded by overflow; temporary rows never enter it.
 Member `AgentInfo` values come from the snapshot, so a mid-session definition
-change cannot move a member row; temporary rows read the live builtin
-definition (name and colour; its model never reaches the role row, A.9) and
-use the same clipping and fallbacks.
+change cannot move a member row; temporary rows read the live definition
+(name, colour, model) and use the same clipping and fallbacks. A temporary
+built-in row's model never reaches the role row (A.9); a temporary main-agent
+row's model is suppressed by the main-agent rule (R15).
 
 ## R3 — Instance rows
 
-One instance row per running child session of that role, across every tab of
-the current project (R14, A.16).
+One instance row per in-scope session of that role, across every tab of
+the current project (R14, A.16; running or grace, parent or child, R15/A.17).
 
 - Indented under the role with tree glyphs `├` (more follow) and `└` (last).
   Unnumbered.
@@ -214,23 +246,24 @@ the current project (R14, A.16).
   the row colour; the bar keeps `barTone(filled)`.
 - A succeeded instance disappears immediately: its row collapses back into
   the role row. A failed or interrupted instance does not: it follows R4's
-  grace window before its row collapses. For a temporary builtin row (R2,
-  A.8) the collapse of the last instance removes the role row too: a
+  grace window before its row collapses. For a temporary row (R2,
+  A.17) the collapse of the last instance removes the role row too: a
   succeeded last instance removes both rows in the same pass, a failed or
   interrupted last instance removes both at the R4 boundary.
 
 Rules:
 
-- **Scope (R14, A.16).** An in-scope session is a child session (`parentID`
-  set), of the active project, and not archived:
+- **Scope (R14, A.16; parent restriction removed by R15, A.17).** An
+  in-scope session satisfies
   `session.projectID === activeProjectID(sources)` and
-  `session.time?.archived === undefined`. The tab is not a scope input any
-  more: `sources.sessions.root()` is not called, and a child of another tab
-  of the same project is an instance exactly like one of the viewed tab.
-  Parent sessions are never instances (the `parentID` check), even when they
-  run. The archived exclusion is structural: a set `time.archived` excludes
-  even when it is `0`, and it runs before the running/grace state, so an
-  archived session is never active, grace, or a temporary row. An
+  `session.time?.archived === undefined`. The tab is not a scope input:
+  `sources.sessions.root()` is not called, and a session of another tab of
+  the same project is an instance exactly like one of the viewed tab.
+  `parentID` is not a scope input either: a parent session is an instance
+  exactly like a child, and a role with several sessions lists all of them.
+  The archived exclusion is structural: a set `time.archived` excludes even
+  when it is `0`, and it runs before the running/grace state, so an archived
+  session is never active, grace, or a temporary row. An
   `undefined` active project id yields no instances, never every session (a
   session of another project can never show, F42).
 - **Active project id (F42, kept from R13).** `activeProjectID(sources)`
@@ -250,13 +283,16 @@ Rules:
   they are missing (nothing resolves, so no instances). The `sessionID`
   scope argument is removed from `panel()` and `collect()`: the viewed
   session reaches the pure layer as `sources.viewedSessionID` only.
-- A child session is attributable only when `session.agent` names a member
-  role or, in charter mode, a visible builtin eligible for a temporary row
-  (R2, §2.1). Running children of hidden, primary, unknown, or non-member
-  non-builtin agents are invisible (there is no role row to nest them under).
-- A temporary builtin row exists only while it has at least one in-scope
+- A session is attributable only when `session.agent` names a team role or a
+  non-hidden agent of the live list eligible for a temporary row (R2, §2.1,
+  A.17). Sessions of hidden agents, unknown agent ids, and sessions with no
+  agent id are invisible (there is no role row to nest them under). A primary
+  (main) agent is attributable: its temporary row exists. Attribution is per
+  session, never per agent: a parent and a child of the same agent are two
+  instance rows, and the same agent in two tabs is one role with two rows.
+- A temporary row exists only while it has at least one in-scope
   instance; an out-of-scope instance cannot materialise it (otherwise the
-  row would be an idle builtin row, which R2 forbids).
+  row would be an idle row for an agent outside the team, which R2 forbids).
 - Title = `cleanTitle(session.title ?? session.id)` (whitespace collapsed to
   single spaces, trimmed). On a shown-model row it is clipped to the title
   field `T` (§1.2, A.11) and padded to `T`; on the fallback path `T = 8`
@@ -274,10 +310,12 @@ Rules:
 - Comparison operands (A.10). Instance side: R8's own-session model → agent
   definition model (live `agents` list, §5) → nearest ancestor model →
   `UNKNOWN_MODEL`. Role side: the section definition's `agent.model` — the
-  snapshot member entry, or the live builtin entry for a temporary row —
-  rendered by the same short-label rule, or `UNKNOWN_MODEL` when it has no
-  model. For a temporary built-in role the role side is its live definition
-  model; the tag on its role row (A.9) is never the comparison operand. Both
+  snapshot member entry, or the live entry for a temporary row — rendered by
+  the same short-label rule, or `UNKNOWN_MODEL` when it has no model. For a
+  temporary built-in role that is not a main-agent row the role side is its
+  live definition model; any temporary main-agent row, built-in included,
+  uses `UNKNOWN_MODEL` (R15), so a known instance model always shows. The tag
+  on a built-in role row (A.9) is never the comparison operand. Both
   sides map through one helper, so `unknown model` equals `unknown model` and
   the cell is omitted (C35; Product wording is recorded as F29).
 - Recompute: the comparison is evaluated on every `panel()` pass and its
@@ -308,7 +346,7 @@ row.
 - Expiry is time-based: a one-second ticker runs only while a grace row is
   inside its window, and stops afterwards.
 
-A temporary builtin row (R2, A.8) follows the same window unchanged: a
+A temporary row (R2, A.17) follows the same window unchanged: a
 failed or interrupted instance of it keeps warning text for exactly
 `GRACE_MS`, and at the boundary the instance row and its temporary role row
 disappear together. No extra timer, no extra state.
@@ -518,9 +556,10 @@ open:
 - Inside a role: `time.created` ascending, missing last, ties break on
   session id ascending.
 - Idle roles sort by display name, case-insensitive ascending, then id.
-- A temporary builtin role (R2, A.8) is a busy section and sorts in the
-  working group by its oldest instance start, then name/id — the same rule,
-  not a new tier. It has no idle position because it has no idle state.
+- A temporary role (R2, A.17) is a busy section and sorts in the working
+  group by its oldest instance start, then name/id — the same rule, not a new
+  tier. It has no idle position because it has no idle state. Temporary rows
+  are numbered and folded exactly like working team roles (R15).
 - Overflow stops at the first section that does not fit. That section and
   every later section fold; `more` counts their body lines. A later small
   section is never pulled in ahead of a folded earlier one (F5). A single
@@ -531,7 +570,8 @@ open:
   count against the 10-line body.
 - Numbering: emitted role rows are numbered sequentially in print order
   (` 1.` …). Folded roles consume no number. Instance rows are unnumbered.
-- `view.working` counts every role with an active instance, folded or not.
+- `view.working` counts every **team role** with an active instance, folded or
+  not; a temporary row never counts (R15).
 
 ## R8 — Model resolution
 
@@ -574,7 +614,8 @@ Labels:
 
 ## R9 — Subagent picker
 
-`/subagents` (alias `/subagent-models`) lists running subagents only: agent,
+`/subagents` (alias `/subagent-models`) lists the project's running sessions
+only (R14, R15: parent and child, main-agent sessions included): agent,
 resolved model (full label, clipped at 96), title, elapsed time, session ID.
 Type-to-filter across those fields. Slash arguments pre-filter the picker.
 Enter opens the session; `alt+o` opens without closing the picker. Optional
@@ -583,25 +624,30 @@ keybind via `bind`.
 Design decisions:
 
 - The picker is project-wide, not tab-scoped (R14, A.16; F9 settled): it
-  lists running child sessions whose `projectID` equals `activeProjectID`
-  and whose `time.archived` is unset, the same scope as the team panel's
-  instance set. With no resolvable project it lists nothing (the existing
-  "No subagent is running." alert). Grace instances are not listed: the
-  picker lists running subagents only.
-- A.8 changes nothing here: the picker lists running subagent sessions only,
-  so a running builtin already appears, and nothing idle is listed. It keeps
+  lists running sessions whose `projectID` equals `activeProjectID` and whose
+  `time.archived` is unset. R15 removed the child filter: a parent session and
+  a main-agent session are listed exactly like a child (F43 records whether
+  R15's no-row exclusions narrow this set). With no resolvable project it
+  lists nothing (the existing "No subagent is running." alert). Grace
+  instances are not listed: the picker lists running sessions only.
+- A.8 changes nothing here: the picker lists running sessions only, so a
+  running builtin already appears, and nothing idle is listed. It keeps
   `collect()`'s predicate and applies no member filter; the panel's member
   set and temporary rows are a sidebar concern only. Because it has no member
   filter, its set contains every active (running) instance the panel shows
   (R14's guarantee that a shown subagent can be opened from the picker),
-  while a running non-member session stays openable too. Grace instances are
+  while a running non-member session stays openable too, and a main-agent
+  session is now one of them. Grace instances are
   not listed (R9 is running-only): if R14's guarantee is meant to cover grace
   rows too, that collides with R9 and is a finding for the PM, not a superset
   this design asserts.
 - Fields: title line `agent · model`; the model label clips at 96 cells
   (`PICKER_MODEL_CELLS`) and the agent clips at 24 cells
   (`PICKER_AGENT_CELLS`) by the §1.3 `clip` rule. The budgets are
-  independent: the agent never consumes model budget (G12). Description
+  independent: the agent never consumes model budget (G12). The agent field
+  is `session.agent`, or `UNKNOWN_AGENT` (`subagent`) when the session has no
+  agent id; a main-agent session reads like any other (for example
+  `build · Go/Grok 4.7`). Description
   `title · elapsed`; footer = session ID.
 - Filter: trimmed, case-insensitive substring across agent, full model,
   title, elapsed text, and session ID; empty query matches everything.
@@ -678,7 +724,7 @@ Design:
   reporting either a clean state or findings.
 
 The testable surface is the pure layer: `panel` (including the R14 project
-scope), `activeProjectID` (the viewed session's project id, else the
+scope and R15's agent-centric rows and team-only counts), `activeProjectID` (the viewed session's project id, else the
 location-to-project match, else `undefined`), `collect` (the picker's
 project-wide running set), `clip`, `fitModel`,
 `speedTps` (returns tokens per second or `undefined`), `barFill` (returns
@@ -704,6 +750,53 @@ removed from the product. Nothing here is implemented any more.
   R3, §2); its resolution text moved to R3.
 - F42's resolution facts stay in force for R14; F9, F11 and F28 are settled
   by A.16 (§8).
+
+## R15 — Agents and their sessions, main agents included (A.17)
+
+R15 makes the panel agent-centric: a session's agent, not its parent, decides
+where it appears. The instance row text and shape rules are unchanged; section
+selection and counting move, and temporary main-agent role rows suppress model
+text and use the `UNKNOWN_MODEL` A.10 baseline (R2, A.10).
+
+- **Scope.** R14 keeps the project resolution, the archived exclusion and the
+  cross-tab read. R15 removes `parentID` from the scope: a session with or
+  without a parent is in scope, and a role with several sessions lists all of
+  them, oldest first (R3).
+- **Sections.** Team roles (the member set, A.8) always have rows. Any other
+  non-hidden agent in the live list with an in-scope instance gets a temporary
+  row for as long as it has one: main agents such as `build` and `plan`,
+  non-member custom agents, and built-in agents (which keep their
+  `[built-in]` tag). The mechanism is §2.1's single `roleFor` rule; A.8's
+  charter-mode builtin exception is generalised, not kept beside it (R2).
+- **No row (temporary attribution).** A session with no agent id, a session
+  whose agent id is not in the live list, and a session of a hidden agent
+  produce no row (R3). A team role is decided from the snapshot first, so it
+  keeps its row (and its instances) even when the live list has dropped it
+  (F44).
+- **Counting.** `N` and `M` count team roles only; a temporary row counts in
+  neither (R1). `sub N` counts every in-scope running session through
+  `collect()`, main-agent sessions included, and the picker lists the same
+  running set (R9, F43 for the no-agent/unknown/hidden reading).
+- **Main-agent rows.** A temporary row of a primary agent prints no model
+  text: a non-built-in main agent gets a blank model field and an
+  `UNKNOWN_MODEL` A.10 baseline, so its instance rows show their model; a
+  built-in main agent keeps the tag (R2, A.9, A.10).
+- **Visibility.** R1's `total > 0` rule is unchanged: a temporary row alone
+  does not render the panel when `M = 0` (F27).
+- **Known limit.** A TUI sees the sessions of separate `opencode run`
+  processes because every opencode process shares the background service by
+  default (verified 2026-12-19, OpenCode 2.6.4). A process started with
+  `--standalone` or `--server <other url>` runs its own server and is
+  invisible to the TUI. The panel, the compact count and the picker all
+  inherit this host limit; it is not a scope filter.
+- **Implementation seam.** `collect()` and `panel()` both drop the
+  `!session.parentID` skip. `panel()`'s `roleFor` returns the member entry
+  first, else any non-hidden live agent (one mechanism). A section records
+  `member` and `primary`. `pushRole` suppresses the model text when
+  `builtin || primary` (the tag branch stays first for builtins), and
+  `pushInstance` passes `primary ? undefined : section.model` to the A.10
+  comparison. `working` counts busy sections with `member && active`. No new
+  contract number: no width, field or glyph moves (§6).
 
 
 ---
@@ -1457,9 +1550,9 @@ recompute.
 
 | Source | Provides | Feeds |
 | --- | --- | --- |
-| `context.data.location.agent.list(location)` | id, name, model, mode, hidden, color | member-set snapshot (mode, member roles, `M`); definitions for temporary builtin rows; agent models/colours/names; R8 step 2; live definition model as the A.10 role baseline for a temporary row |
+| `context.data.location.agent.list(location)` | id, name, model, mode, hidden, color | member-set snapshot (mode, member roles, `M`); definitions for temporary rows; agent models/colours/names; R8 step 2; live definition model as the A.10 role baseline for a temporary row (`UNKNOWN_MODEL` for a main agent, R15) |
 | member-set snapshot (TUI, A.8) | `MemberSet` from `memberSet(agent.list)` on the first render per location | `view.mode`, member idle rows, `total` (`M`), temporary-row classification (§2.1), A.10 role baseline for member rows |
-| `context.data.session.list()` | sessions, root and child: id, parentID, agent, model, title, outcome, time (created, updated, archived), projectID, location | instance set (child sessions of the active project, archived excluded), attribution to a role, title, grace eligibility; compact's running count and the picker's rows read the same scoped list |
+| `context.data.session.list()` | sessions, root and child: id, parentID, agent, model, title, outcome, time (created, updated, archived), projectID, location | instance set (sessions of the active project, archived excluded; R15: parent or child), attribution to a role, title, grace eligibility; compact's running count and the picker's rows read the same scoped list (no agent filter) |
 | `context.data.session.get(id)` | one session by id | ancestor walk for R8; active project id from the viewed session (R14); session open |
 | `context.data.project.list()` | `Project`: id, canonical (an `AbsolutePath`), and the rest of the host record | active project id for the R14 team scope (exact canonical match, else longest path-boundary prefix of the location directory, F42); read in the pass, no sync. `project.get(id)` is not a source |
 | `context.data.location.default()` (or the plugin's `context.location`) | `LocationRef.directory` | active project id fallback (R14): the current location directory against `Project.canonical` (F42) |
@@ -1532,6 +1625,23 @@ team panel, the compact line and the picker all resolve the same scope; a
 throw in that read is an ordinary R11 failure of the one guard, not a second
 section's.
 
+A.17 (R15) adds no source and no sync either: the live agent list, the session
+list, the viewed-session lookup, the location and the project list are already
+read. It changes two selections in the pure layer. `collect()` drops the
+`parentID` filter, so every in-scope running session is listed, main-agent
+sessions included. `panel()` attributes a session to its team role or to any
+non-hidden live agent instead of member-only, and `working` counts team-role
+sections only. The TUI sync predicate (`isVisibleChild`) drops its `parentID`
+check and its primary exclusion for the same reason: it resolves the session's
+agent id as a snapshot member role first, then as a non-hidden agent of the
+live list, so it admits any non-hidden agent's session, primary included, and
+a member's session even when the live list has dropped that id (members are
+non-hidden by construction). A running parent or main-agent session of a
+visible agent syncs its messages and fills its bar, and so does an instance of
+a member that outlived its live-list entry: its R6 bar never freezes at
+unknown while its row renders. No new host event,
+no new `sync` call, no new timer.
+
 ### 2.1 Member selection (A.8)
 
 The mode is a **snapshot**, not a live filter. `src/lib/collect.ts` exports
@@ -1564,8 +1674,9 @@ removing a file in `.opencode/agents` later in the session changes neither the
 mode nor `M`, and switching back to that location reuses the frozen snapshot.
 The next plugin activation is the next snapshot (F25). `panel()` reads
 `sources.members` and never derives membership from the live `agents` list; a
-missing `members` yields `total = 0` and no rows (`mode` is then the inert
-`"builtin"` placeholder), never a fresh decision.
+missing `members` yields `total = 0` and no team rows (`mode` is then the inert
+`"builtin"` placeholder), never a fresh membership decision. Temporary rows can
+still be built from the live list, but `total = 0` hides the panel (F27).
 
 Role sets:
 
@@ -1577,33 +1688,39 @@ Role sets:
   differ from the role baseline; the row then shows the label. Nothing is
   cached: the next pass compares the then-current values.
   Attribution resolves a member id to the
-  snapshot entry first; only an id with no member entry may use the live list,
-  and only when it is a charter-mode visible builtin (the temporary row).
-- **Temporary rows** exist in charter mode only. A session whose `agent` id is
-  a visible builtin (`BUILTIN_AGENT_IDS` plus `isVisibleRole`) and is not in
-  `members.roles` creates a synthetic section when it has at least one
-  in-scope instance (active or grace, §R3 scope). The section definition is
-  the live `agent.list` entry (builtins always exist), so name clipping,
-  colour fallback, the built-in tag slot (C34: a temporary row is a built-in
-  role, so its row shows the tag and never prints the live definition model),
-  instance attribution and the R5 arithmetic are the existing role-row code:
-  no new field shape, and only the one new text constant. That live definition
-  model is still the A.10 **role baseline** for its instance rows: it is read
-  as a comparison operand, never printed on the role row (A.9 unchanged,
-  C35). The instance rows use R8 as usual.
-- **Ignored ids**: a non-builtin id absent from `members.roles` never gets a
-  row, even while a session of it runs (its definition appeared after the
-  snapshot, or the snapshot is built-in mode). Hidden, primary and unknown ids
-  get no row in either mode.
+  snapshot entry first; an id with no member entry may use the live list, for
+  any non-hidden agent (the temporary row, A.17), not only a charter-mode
+  visible builtin.
+- **Temporary rows** exist in both modes and for any non-hidden live agent
+  that is not a member (A.17, generalising A.8's charter-mode exception). A
+  session whose `agent` id is in the live list, is not hidden, and is not in
+  `members.roles` creates a synthetic section when it has at least one in-scope
+  instance (active or grace, §R3 scope). The section definition is the live
+  `agent.list` entry, so name clipping, colour fallback, the built-in tag slot
+  (C34: a built-in row shows the tag and never prints the live definition
+  model), instance attribution and the R5 arithmetic are the existing
+  role-row code: no new field shape. A main agent (`mode === "primary"`) prints
+  no model text and uses `UNKNOWN_MODEL` as its A.10 **role baseline** (R15);
+  any other temporary row uses its live definition model as the A.10 baseline
+  (and as role text when it is not built-in), and a built-in's tag is never the
+  baseline (A.9, C35). The instance rows use R8 as usual.
+- **Ignored ids**: a hidden id, a **non-member** id absent from the live list,
+  and a session with no agent id get no row in either mode. A snapshot
+  team-role id absent from the live list keeps its row and its instances (F44);
+  the sync predicate resolves a member id first, so those instances' bars fill
+  (§2).
+  A non-member id that is not hidden gets a temporary row while it has an
+  instance, primary included; the snapshot no longer limits attribution to
+  members (A.17).
 - A temporary section exists only while it has an instance, so only the R3/R4
   states apply to it. A succeeded last instance leaves no row in the same
   pass; a failed or interrupted last instance keeps the instance and role rows
   exactly `GRACE_MS`, then both disappear together. There is no idle temporary
   row.
 - Counters: `total = members.roles.length` (`M`), stable all session;
-  `working` counts every section with an active instance, temporary sections
-  included (`N`). `working` can therefore exceed `total` (`2/1`); that is R1's
-  contract, not an error.
+  `working` counts **team-role sections** with an active instance (`N`).
+  Temporary sections never count, so `working <= total`; the pre-R15 `2/1`
+  example is retired (A.17).
 - Ordering: temporary sections use the §4 busy rule unchanged (oldest instance
   first, then name/id). They never enter the idle list.
 
@@ -1620,13 +1737,20 @@ client fills only for sessions it has synchronised. The code now syncs before
 it reads (`syncSession`, `src/tui.tsx:190-209`) on the touchpoints it already
 collects:
 
-- `session.execution.started` or `session.created` for a child session whose
-  agent is visible → `context.data.session.sync(sessionID)` first, then
+- `session.execution.started` or `session.created` for a session whose
+  agent is admissible → `context.data.session.sync(sessionID)` first, then
   `context.data.session.message.sync(sessionID)` once the session is loaded.
-  The gate stays member-independent: it admits any visible agent's child, so a
-  temporary builtin's messages land under a charter member set. Do not narrow
+  The gate stays parent-independent and open to non-members (R15): the
+  predicate resolves the agent id as a snapshot member role first, then as a
+  non-hidden agent of the live list, primary included. It therefore admits
+  any non-hidden agent's session and a member's session even when the live
+  list no longer contains that id, so a temporary row's messages land under
+  any member set, a parent or main-agent session's bar fills, and an
+  outlived member's bar does not freeze at unknown while its row renders.
+  Do not narrow
   it to `members.roles`; that would freeze a temporary row's bar at unknown
-  (A.8, G16, G20).
+  (A.8, A.17, G16, G20). Boundary: member id absent from the live list →
+  admitted; non-member id absent from the live list → not admitted.
 - `session.step.ended` for an instance session → re-sync its messages
   (`resyncMessages`, same call site) so the final `tokens.output` of each
   completed assistant step reaches the cache before the next `panel()` pass.
@@ -1666,8 +1790,8 @@ the messages cannot yield a speed (§R6).
 
 | State | Predicate | Role text | Role bar | Instance text | Instance boxes |
 | --- | --- | --- | --- | --- | --- |
-| idle | member role with no active and no grace instance | `theme.text.muted` | none (A.14) | n/a | n/a |
-| active | `status === "running"`, member role or temporary builtin role, in scope | agent `color` (parsed), else `theme.text.feedback.success.base` | none (A.14) | agent `color`, else success | own fill, fill cells success green |
+| idle | team role with no active and no grace instance | `theme.text.muted` | none (A.14) | n/a | n/a |
+| active | `status === "running"`, team role or temporary role, in scope | agent `color` (parsed), else `theme.text.feedback.success.base` | none (A.14) | agent `color`, else success | own fill, fill cells success green |
 | grace | not running, `outcome` failed/interrupted, `0 <= now − ended < GRACE_MS` | `theme.text.feedback.warning.base` | none (A.14) | warning, overrides agent colour | empty (0 filled; F18) |
 
 - Role rows have no fill cells at all (A.14); their state is expressed by the
@@ -1682,10 +1806,11 @@ the messages cannot yield a speed (§R6).
 - Role state: active if any instance active; else grace if any instance;
   else idle.
 - A finished succeeded session, an out-of-window failure, a running session
-  of a hidden/primary/unknown agent, a running non-member non-builtin session,
-  an archived session, and any session of another project produce no row
-  (R14). A temporary builtin role is
-  active or grace only; it has no idle row.
+  of a hidden agent, a session with an unknown agent id or no agent id, an
+  archived session, and any session of another project produce no row (R14,
+  R15). A primary (main) agent and a non-member custom agent are no longer in
+  that list: R15 gives each a temporary row while it has an instance. A
+  temporary role is active or grace only; it has no idle row.
 - Title is `theme.text.base`; the overflow line is `theme.text.muted`.
 - The built-in tag is part of the row text, so it takes the row colour above
   and nothing else: muted on an idle built-in row, the agent colour (else
@@ -1707,7 +1832,7 @@ the messages cannot yield a speed (§R6).
 ## 4. Orderings and overflow
 
 1. Build the member role list from `sources.members` and the instance sections
-   per §2/R3/R4; a section may be a member role or a temporary builtin role.
+   per §2/R3/R4; a section may be a team role or a temporary role.
 2. Split sections into **busy** (at least one active or grace instance) and
    **idle** (member roles with no instance). A temporary role is always busy.
 3. Sort busy sections by `min(created)` over their instances ascending;
@@ -1724,8 +1849,9 @@ the messages cannot yield a speed (§R6).
    is `1 + instances` lines; an idle section is 1 line.)
 8. `more > 0` appends `+N more · /subagents` after the body, muted.
 9. Emitted role lines are numbered `1..` in print order; instance lines stay
-   unnumbered. `working` counts every role with an active instance, member or
-   temporary, folded or not; `total` counts member roles only, folded or not.
+   unnumbered. `working` counts every **team role** with an active instance,
+   folded or not; `total` counts team roles only, folded or not. A temporary
+   row counts in neither (R15).
 
 
 ## 5. Model resolution order
@@ -1733,22 +1859,24 @@ the messages cannot yield a speed (§R6).
 Already specified in R8. The single shared implementation must be used by the
 instance rows, the picker, and the speed computation's message scope: each
 instance's speed reads only that session's own messages. A role row uses the
-definition model of its member (snapshot) or temporary builtin (live) **only
-when the agent is not a built-in**; a built-in role row shows the tag and
-prints no model at all (R2, A.9, C34). R8 itself is unchanged and stays the
+definition model of its team role (snapshot) or temporary role (live) **only
+when the agent is not a built-in and not a main agent**; a built-in role row
+shows the tag and prints no model at all (R2, A.9, C34), and a main-agent row
+prints no model either (R15). R8 itself is unchanged and stays the
 source for every instance row, including an instance of a built-in: that row
 keeps its model label (subject to A.10, C35) and never carries the tag. A.9
 removes no resolution step; it changes only which text the **role** row
 prints.
 `sources.agents` keeps the full live list, including builtins that are not
-member rows, so R8 step 2 still resolves a temporary builtin's instance to its
+member rows, so R8 step 2 still resolves a temporary built-in's instance to its
 definition model. Cycle protection is mandatory: a parent chain that revisits a
 session stops the walk and falls through to item 4.
 
 A.10 (C35) adds one derived value, not a new resolution: the **role baseline
 label**, `resolvedShort(roleRef)` from the section definition's `agent.model`
-(snapshot member or live temporary entry), or `UNKNOWN_MODEL` when the
-definition has none. It is computed with the same short-label function as the
+(snapshot team role or live temporary entry), or `UNKNOWN_MODEL` when the
+definition has none or the temporary row is a main agent (R15). It is computed
+with the same short-label function as the
 instance side, so both sides are directly comparable strings. It is compared
 against `resolvedShort(modelRef(session, sources))` **before** the field's
 clip/cap; the role model text cap (`min(F, ROLE_MODEL_MAX_CELLS)`) and the
@@ -1770,7 +1898,10 @@ is independent of the sidebar width; R10's palette commands are unchanged.
 R14 (A.16) adds no resolution step either: it changes which sessions reach
 the instance rows, never how a model is resolved. R8 still walks ancestor
 sessions by `parentID` with no project filter, because a child's ancestors
-are its own resolution chain.
+are its own resolution chain. R15 (A.17) adds no resolution step: parent
+sessions now get instance rows, and a main-agent temporary row changes only
+the A.10 baseline to `UNKNOWN_MODEL`; R8's order and its ancestor walk are
+untouched.
 
 ## 6. Contract numbers
 
@@ -1795,7 +1926,9 @@ formula with the rung and the C53 record passed through. A.13 does not add a
 number: C11's cap and C49's split are scoped to shown-model rows, and C36 is
 rewritten as the omitted-model absorption rule with the path-invariant budget
 `B = W − 9` derived from C39 plus `INSTANCE_TITLE_GAP_CELLS`. C35 keeps its
-value and gains the A.13 branch sentence.
+value and gains the A.13 branch sentence. A.17 adds no contract number:
+R15 changes section selection and counting, not a width, field or glyph, so
+C1–C53 keep their values and their meanings.
 A row string quoted by C2 or C5–C36 is a **fallback-path** fixture unless its row
 says otherwise: the column arithmetic is path-independent, only the field
 sizes and the text inside them move (§1.1, §1.2, §1.4).
@@ -1836,7 +1969,7 @@ sizes and the text inside them move (§1.1, §1.2, §1.4).
 | C32 | `BUILTIN_AGENT_IDS` | `["build", "compaction", "explore", "general", "summary", "title"]` (host v2.2.6 registry) | host builtin classification only (A.8) | agent list `[general, explore, coder]` → charter mode, member roles `[coder]`, `M = 1`; `[general, coder]` → charter mode even when `coder` is hidden or primary (mode looks at the unfiltered custom list) | list `[build, general, explore, title]` → no custom id, built-in mode, member roles `[explore, general]` (build primary, title hidden+primary), `M = 2`; list `[general, title]` → built-in mode, member roles `[general]`, `M = 1`; the id `title` must not be mistaken for a custom definition | R1, R2 |
 | C33 | `BUILTIN_TAG_TEXT` | `"[built-in]"` (10 cells) | the built-in role's model field text (A.9), never a model label; the field is `W−13` on the fallback path and C48's `M` on the proportional path (C50) | width 23 fallback → model field 10 → tag whole: head `" 1.explore   [built-in]"` (23 cells); width 35 fallback → tag plus 12 pad cells in the 22-cell field, head `" 1.explore   [built-in]            "` (35 cells) | width 22 fallback → field 9 → `clip("[built-in]", 9)` = `"[built-i…"` (9 cells), head `" 1.explore   [built-i…"` (22 cells); width 20 → field 7 → `"[built…"`, head `" 1.explore   [built…"` (20 cells); width 19 → field 6 → `"[buil…"`, head `" 1.explore   [buil…"` (19 cells) | R2 |
 | C34 | built-in tag slot rule | `built-in ? padCells(clip(BUILTIN_TAG_TEXT, F), F) : (model ? padCells(fitModel(label, min(F, ROLE_MODEL_MAX_CELLS)), F) : " ".repeat(F))`, where `F` is the role model field (fallback `W−13`, proportional C48's `M`) and built-in = `agent.id ∈ BUILTIN_AGENT_IDS` | which text fills the role model field (the field width itself comes from C48 or `ROLE_FIXED_CELLS`'s complement); the role row appends no bar (A.14) | built-in `explore` at width 35 on the fallback path → `" 1.explore   [built-in]            "` (35 cells, no boxes); the same row with the host resolving `agent.model = "Go/Kimi K3.1 Pro"` renders the same tag string, not the label (A.9 decision 2) | member `coder` at width 35 with model `"Go/Kimi K3.1 Pro"` → `" 1.coder     Go/Kimi K3.1 Pro      "` (35 cells); a built-in **instance** row → `" └ Inspect… Go/Grok 4.7       "` (30 cells) + 5 boxes, model label when A.10 shows it (C35), no tag | R2, R5 |
-| C35 | instance model visibility rule (A.10, A.13) | `shown = resolvedShort(instanceRef) !== resolvedShort(roleRef)`, with `resolvedShort(ref) = ref ? shortLabel(ref) : UNKNOWN_MODEL`; compared before any clip, cap or padding. The `shown` result selects the A.11 layout; `omitted` selects C36's absorption branch | whether the instance row shows a model label or absorbs the model cell into the title | equal (member role): role `Go/Kimi K3.1 Pro`, instance resolves `Go/Kimi K3.1 Pro` → omitted, head `" └ Inspect modules            "` (30 cells: 3 + `B` 26 + 1 separator; the 15-cell title fits whole and is padded); the boxes still start in column 31 | differ: role `Go/Kimi K3.1 Pro`, instance `Go/Kimi K3.1 Pro Max` → shown as `" └ Inspect… Go/Kimi K3.…      "` (30 cells: 12-cell split text + 5 pad + 1 separator); a comparison made **after** clipping sees both as `Go/Kimi K3.…` and omits, so it fails the pin. Both unknown (role definition has no model, instance resolves none) → equal → omitted (F29). A temporary built-in role whose tag is shown but whose live definition model equals the instance's → omitted (T8, T27); a role label longer than the 20-cell text cap still compares by its unclipped label and is omitted (T13); refs differing only by variant compare equal and are omitted (T14) | R3 |
+| C35 | instance model visibility rule (A.10, A.13) | `shown = resolvedShort(instanceRef) !== resolvedShort(roleRef)`, with `resolvedShort(ref) = ref ? shortLabel(ref) : UNKNOWN_MODEL`; compared before any clip, cap or padding. The `shown` result selects the A.11 layout; `omitted` selects C36's absorption branch | whether the instance row shows a model label or absorbs the model cell into the title | equal (member role): role `Go/Kimi K3.1 Pro`, instance resolves `Go/Kimi K3.1 Pro` → omitted, head `" └ Inspect modules            "` (30 cells: 3 + `B` 26 + 1 separator; the 15-cell title fits whole and is padded); the boxes still start in column 31 | differ: role `Go/Kimi K3.1 Pro`, instance `Go/Kimi K3.1 Pro Max` → shown as `" └ Inspect… Go/Kimi K3.…      "` (30 cells: 12-cell split text + 5 pad + 1 separator); a comparison made **after** clipping sees both as `Go/Kimi K3.…` and omits, so it fails the pin. Both unknown (role definition has no model, instance resolves none) → equal → omitted (F29). A temporary built-in role that is not a main-agent row, whose tag is shown but whose live definition model equals the instance's → omitted (T8, T27); a role label longer than the 20-cell text cap still compares by its unclipped label and is omitted (T13); refs differing only by variant compare equal and are omitted (T14) | R3 |
 | C36 | omitted-model absorption rule (A.10, A.13) | shown: title field `T` + gap + model field `F`; omitted: `padCells(clip(cleanTitle(title), B), B)`, where `B = (W − INSTANCE_REST_FIXED_CELLS) + INSTANCE_TITLE_GAP_CELLS = W − 9`. `B` is path-invariant: fallback 8 + 1 + (W−18) = W−9, proportional (T + M) + 1 = W−9. `F` is the instance model field (§1.2: fallback `W−18`, proportional C49's `M`). The separator stays in column `W−5` and the boxes in the last 5 columns in both branches | instance row text between the indent and the separator; whether a separate model field exists | omitted at W = 35, title `Inspect modules` → `B = 26`, head `" └ Inspect modules            "` (30 cells: 3 + 26 + 1; 12 spaces after the title), separator cell 30, boxes 31–35; W = 30 (`B = 21`) → head `" └ Inspect modules       "` (25 cells); W = 29 (`B = 20`) → `" └ Inspect modules      "` (24 cells); W = 19 (`B = 10`) → `" └ Inspect m… "` (14 cells), row 19 cells; W = 28 proportional (`B = 19`) → `" └ Inspect modules     "` (23 cells), identical to the fallback path at the same `W`; short title `Audit` at W 35 → `" └ Audit                      "` (30 cells), byte-identical to the old filler string because a title ≤ 8 leaves the same spaces | shown at W = 19 → `" └ Inspect… … "` (14 cells, the unchanged C11 path); the old filler implementation yields `" └ Inspect…                   "` (30 cells) and fails the absorbed-title pin; a 27-cell title at W 35 clips to `"Inspect modules and audit…"` (26 cells) with head `" └ Inspect modules and audit… "` (30 cells, T31); an implementation that keeps a 26-cell title field plus a separate padding cell yields a 31-cell head and shifts the boxes; a reflow that moves the separator or the boxes fails R5 | R3, R5 |
 
 | C37 | `CELL_PX` | 8 | last-resort pixels per cell: the rung-3 divisor and the `cellPx` option's default. Rung 2 never reads it (C52) | 280 px at rung 3 → `280 / 8 = 35.0` → 35 cells; 288 → 36 | 260 px → 32.5 → 33 cells (half-up; a truncating or half-even rule gives 32); 259 px → 32.375 → 32; the option `cellPx: 10` at rung 3 with 360 px → 36 | R5 |
@@ -2075,12 +2208,25 @@ changes, because the scope filter only decides which sessions reach the
 already-pinned row builders. The boundary set is pinned by T46–T54: a child of
 another tab of the active project is in and another project's session is out
 (T46), an archived session is out even at `time.archived = 0` (T47), a parent
-session never gets a row (T48), the active project id resolution and the
+session is no longer excluded (R15; T48 states the new rows and T57 pins a
+parent and child together), the active
+project id resolution and the
 unresolved case (T49: no instances, no picker rows), a grace instance from
 another tab keeps its row (T50), the 10-line overflow runs over instances
 spread across tabs (T51), compact counts project-wide (T52), and the picker
 lists the project-wide running set (T53). T54 pins the temporary built-in row
-that another tab materialises.
+that another tab materialises; R15 keeps the row and changes its title to
+`0/1` because temporary rows no longer count in `N`.
+
+A.17 fixture contract. R15 changes which sessions become sections and which
+count in `N`; it moves no row arithmetic. Every pre-A.17 fixture keeps its
+quoted row strings except the `N`/`M` expectations R15 changes (S1, S4, S7,
+S8, S9, S12, T54) and T48, rewritten for R15. The boundary set
+is pinned by T55–T63: a built-in main agent (T55), a non-builtin main agent
+(T56), a parent and a child of one agent (T57), one agent in two tabs (T58),
+hidden/unknown/no-agent sessions (T59, T60), the grace boundary 29 999 /
+30 000 on a temporary row (T61), overflow folding a temporary row (T62), and
+`N`/`M` with no team role working (T63).
 
 Fixtures for C1 that pin the section-stop rule (R7, §4, F5). Width 35;
 sections built from roles and instances as stated.- Stop rule (discriminating): role `A` with 7 instances (8 body lines), then
@@ -2227,8 +2373,9 @@ Additional exact-value fixtures that carry no number:
 
 Each scenario is a full `panel()` pass at width 35 with no overflow unless
 stated. `S` is the member snapshot; `A` is the live agent list; `sessions`
-are child sessions of the active project (R14: every tab; the A.16 fixture
-contract's project resolution applies). A.14 widens every role head to `W` cells (fallback:
+are sessions of the active project (R14: every tab; R15: parent or child; the
+A.16 fixture contract's project resolution applies). A.14 widens every role
+head to `W` cells (fallback:
 name 9 + model `W−13`, no separator or boxes); the role rows below are named
 by their number+name prefix, as before, and no byte-for-byte role head was
 quoted in S1–S12. Every S instance string is unchanged.
@@ -2238,7 +2385,9 @@ quoted in S1–S12. Every S instance string is unchanged.
   → `mode = "charter"`, roles `[coder, designer]`, `M = 2`. With no sessions:
   title `Project Team Members 0/2`, rows ` 1.coder` and ` 2.designer` (idle,
   alphabetical), `more = 0`. Later `A` gains `helper` and a `helper` session
-  runs: no `helper` row, `total` stays 2. Later `coder` is deleted from `A`:
+  runs: R15 gives `helper` a temporary row (it is non-hidden and not a member),
+  `total` stays 2 and `N` stays 0 because a temporary row never counts. Later
+  `coder` is deleted from `A`:
   the `coder` idle row stays (snapshot definition), `total` stays 2.
 - **S2 — built-in mode idle rows.** `A = [build(primary),
   general(subagent), explore(subagent), title(hidden, primary),
@@ -2250,7 +2399,7 @@ quoted in S1–S12. Every S instance string is unchanged.
   coder]` → charter mode, roles `[coder]`, `M = 1`. Title `Project Team
   Members 0/1`; exactly one row, ` 1.coder`. `general` and `explore` have no
   idle row.
-- **S4 — temporary builtin and member both work.** Same `S` as S3, plus a
+- **S4 — temporary and member both work.** Same `S` as S3, plus a
   running in-scope `general` child at 1000 (title `Audit`) and a running
   in-scope `coder` child at 2000 (title `Check`). The `general` temporary
   role's baseline is its live definition model and the `coder` role's baseline
@@ -2258,8 +2407,9 @@ quoted in S1–S12. Every S instance string is unchanged.
   step 2 resolves each child to the same definition model its role baseline
   uses (no mid-session definition change), both label pairs agree, and A.10
   omits both model cells (C35/F29). `mode = "charter"`,
-  `M = 1`; both roles have a working instance, so `N = 2` → title
-  `Project Team Members 2/1`. Busy order by oldest instance: `general` at 1000
+  `M = 1`; only `coder` is a team role with a working instance, so `N = 1` →
+  title `Project Team Members 1/1` (a temporary row never counts, R15).
+  Busy order by oldest instance: `general` at 1000
   before `coder` at 2000. Rows: ` 1.general` (active, definition colour),
   `" └ Audit                      "` (30 cells: no model cell, C35/F29),
   ` 2.coder` (active), `" └ Check                      "` (30 cells, same).
@@ -2282,29 +2432,36 @@ quoted in S1–S12. Every S instance string is unchanged.
 - **S7 — several temporary rows and a member.** `M = 1` (`coder`), with
   running in-scope instances `explore` at 1000, `general` at 2000 and `coder`
   at 3000. Busy order is `explore`, `general`, `coder`; numbers ` 1.` to
-  ` 3.`; `N = 3`, `M = 1`, title `Project Team Members 3/1`.
-- **S8 — non-member custom is invisible.** Charter snapshot `[coder]`; later
-  a `helper` definition appears and its in-scope child runs. No `helper`
-  section and no `helper` instance row; `N` counts only real sections, `M`
-  stays 1. The exception is builtin-only.
-- **S9 — built-in mode ignores a custom runner.** Built-in snapshot from
-  `[general, explore]`, `M = 2`. Later `coder` appears in `A` and runs: no
-  `coder` row, `total` stays 2.
+  ` 3.`; only `coder` is a team role, so `N = 1`, `M = 1`, title
+  `Project Team Members 1/1` (R15).
+- **S8 — non-member custom gets a temporary row (R15 supersedes A.8's
+  invisibility).** Charter snapshot `[coder]`; later a `helper` definition
+  appears and its in-scope child runs. `helper` is not a member, but it is in
+  the live list and not hidden, so it gets a temporary section and its instance
+  row; `N` stays 0 (temporary), `M` stays 1. The A.8 exception was builtin-only;
+  R15 generalises it.
+- **S9 — built-in mode gives a custom runner a temporary row (R15).**
+  Built-in snapshot from `[general, explore]`, `M = 2`. Later `coder` appears
+  in `A` and runs: `coder` is a non-hidden live agent and not a member, so it
+  gets a temporary row; `total` stays 2 and `N` stays 0.
 - **S10 — a temporary section folds whole.** Member `A` with 7 instances
   (8 lines), then a temporary `general` with 2 instances (3 lines), then idle
   member `B`. The body stops before `general`: 8 lines emitted, `more = 4`
   (3 for `general` + 1 for `B`), no `general` row. `M` still counts `A` and
-  `B` (folded roles consume no number).
+  `B` (folded roles consume no number), and `N = 1` (only `A` is a working
+  team role; the folded temporary row never counts, R15), title `1/2`.
 - **S11 — C32 boundary.** `memberSet([general])` → builtin, `[general]`,
   `M = 1`. `memberSet([general, coder])` → charter, `[coder]`, `M = 1`.
   `memberSet([title])` → builtin, `[]`, `M = 0`. `memberSet([general,
   helper(primary)])` → charter (custom exists), `[]`, `M = 0`; the panel
-  hides at `total = 0` even if `general` runs (F27). S11 constructs no
+  hides at `total = 0` even if `general` runs (R15 builds its temporary row in
+  the view, but R1 does not render the panel, F27). S11 constructs no
   instance row, so A.13 changes nothing here.
 - **S12 — snapshot boundary.** Snapshot `[general, coder]` → charter, `M = 1`.
   Before the next activation: delete `coder`, add `designer`, run `general`
-  and `designer`. Mode stays charter, `coder` remains a row, `designer` has
-  no row, `general` has a temporary row. Next plugin activation with
+  and `designer`. Mode stays charter, `coder` remains a row, `designer` gets a
+  temporary row (R15: it is a non-hidden live agent, no longer ignored),
+  `general` has a temporary row. Next plugin activation with
   `[general, designer]` → still charter, roles `[designer]`, `M = 1`.
 
 ### A.9 built-in tag scenarios (exact values)
@@ -2790,14 +2947,16 @@ retired with R13 (§6) and their numbers are not reused.
   the location, not from the archived session) the panel is the idle role
   `" 1.coder     Go/Kimi K3.1 Pro      "`, `working 0`, title
   `Project Team Members 0/1`.
-- **T48 — a parent session never gets a row.** Charter `[coder]`,
+- **T48 — a parent session is an instance (R15 supersedes A.16's parent
+  exclusion).** Charter `[coder]`,
   `viewedSessionID = "R1"` (resolution reads any session, parent included).
   Sessions: `R1` root p1, agent `coder`, running, created 10, title
   `Root task`; `a` child of `R1`, p1, `coder`, running, created 20, title
-  `Audit`, 50 tps. Expected: rows are the role plus
-  `" └ Audit                      "` + `"▓▓▓░░"`; `working 1`. Does not fit: a
-  scope without the `parentID` check emits `" ├ Root task"` + 18 spaces
-  first (30 cells) and `rows.length` is 3 instead of 2.
+  `Audit`, 50 tps. Expected under R15: rows are the role,
+  `" ├ Root task"` + 18 spaces + `"░░░░░"` (no speed data, oldest first), then
+  `" └ Audit                      "` + `"▓▓▓░░"`; `working 1`. Does not fit:
+  the A.16 `parentID` check emits only `" └ Audit                      "`
+  and `rows.length` is 2 instead of 3.
 - **T49 — active project id, both sides, and the unresolved case.** Charter
   `[coder]`, `coder.model = "Go/Kimi K3.1 Pro"`. Sessions: `a` child of `R1`,
   p1, agent `coder`, running, created 10, title `Audit`, 50 tps; `y` child of
@@ -2866,7 +3025,8 @@ retired with R13 (§6) and their numbers are not reused.
   T52 plus `h1`, a running child of `R2` in p1 whose agent is the non-member
   custom `helper`. Expected: `collect(sources).map(r => r.sessionID)` equals
   `["a1", "a2", "b1", "h1"]` in host order; the picker shows all four, and
-  every instance the panel shows (`a1`, `a2`, `b1` under coder) is among them.
+  every instance the panel shows (`a1`, `a2`, `b1` under coder, and `h1`
+  under helper's temporary row, R15) is among them.
   `filterRows(rows, "helper").map(r => r.sessionID)` equals `["h1"]`, and a
   filter on `Other`
   (x1's title) returns nothing. Does not fit: no project scope lists `x1`
@@ -2880,11 +3040,135 @@ retired with R13 (§6) and their numbers are not reused.
   `" 1.general   [built-in]            "` (35, no boxes),
   `" └ Audit                      "` + `"▓▓▓░░"` (baseline = live definition
   `Go/Grok 4.7`, instance resolves the same → omitted), then the idle
-  `" 2.coder     Go/Kimi K3.1 Pro      "` (35, no boxes); `working 1`,
-  `total 1`, title `Project Team Members 1/1`. Does not fit: the old tab
-  scope (viewed `R1`) never sees `g`, so no `general` row exists and the
-  title is `0/1`; a temporary row built without the project filter could also
-  be materialised by another project's session.
+  `" 2.coder     Go/Kimi K3.1 Pro      "` (35, no boxes); `working 0`,
+  `total 1`, title `Project Team Members 0/1` (R15: the temporary row does not
+  count in `N`; the pre-R15 count was `1/1`). Does not fit: the old tab
+  scope (viewed `R1`) never sees `g`, so no `general` row exists (the title is
+  `0/1` either way; the row set is the discriminator); a temporary row built
+  without the project filter could also be materialised by another project's
+  session.
+
+### A.17 agent-centric scenarios (exact values)
+
+W 35 and the fallback path (`dynamic = false`) unless stated. `members` is a
+charter snapshot; every session carries `projectID: p1` and the project
+resolves (`viewedSessionID` of a session, or `locationDirectory` plus
+`projects`). Bars are `"▓▓▓░░"` at 50 tokens/sec unless a row says otherwise; a
+row with no speed data renders `"░░░░░"`. Role heads are `W` cells with no
+boxes; instance heads are `W − 5 = 30` cells plus 5 boxes.
+
+- **T55 — a built-in main agent gets a temporary row and counts in neither
+  `N` nor `M`.** Charter `[coder]` with `coder.model = "Go/Kimi K3.1 Pro"`;
+  live `build` (builtin, primary). `viewedSessionID = "r"`. Sessions: `r`
+  root p1, agent `build`, running, created 10, title `Fix the build`, own
+  model `Go/Grok 4.7`, 50 tps. Expected: rows
+  `" 1.build     [built-in]            "` (35, no boxes),
+  `" └ Fix the… Go/Grok 4.7       "` + `"▓▓▓░░"`,
+  `" 2.coder     Go/Kimi K3.1 Pro      "` (idle, 35, no boxes);
+  `working 0`, `total 1`, title `Project Team Members 0/1`.
+  Does not fit: A.8's primary filter leaves only the coder row; counting the
+  temporary row gives `1/1`; printing the definition model instead of the tag
+  gives a model head. The picker row for the main-agent session is ordinary:
+  `agent = build`, model `Go/Grok 4.7` (its own ref, R8 step 1), title
+  `Fix the build`, footer `r`.
+- **T56 — a non-built-in main agent prints no model text; its instance shows
+  its model.** Charter `[coder]` with `coder.model = "Go/Kimi K3.1 Pro"`;
+  live `plan` (primary, non-builtin) with model `Go/Kimi K3.1 Pro`.
+  `viewedSessionID = "r"`. Sessions:
+  `r` root p1, agent `plan`, running, created 10, title `Plan the work`, no
+  own model, 50 tps. R8 step 2 resolves `Go/Kimi K3.1 Pro`. Expected: rows
+  `" 1.plan                            "` (35: the model field is 22 spaces),
+  `" └ Plan th… Go/Kimi K3.…      "` + `"▓▓▓░░"`,
+  `" 2.coder     Go/Kimi K3.1 Pro      "`;
+  `working 0`, `total 1`, title `0/1`.
+  Does not fit: using the definition model as the role baseline omits the
+  label: `" └ Plan the work              "` (30 cells: 14 spaces after the
+  title); printing the model on the role row gives
+  `" 1.plan      Go/Kimi K3.1 Pro      "`.
+- **T57 — a parent and a child of the same agent are both listed, oldest
+  first.** Charter `[coder]`, `coder.model = "Go/Kimi K3.1 Pro"`,
+  `viewedSessionID = "P"`. Sessions: `P` root p1, agent `coder`, running,
+  created 10, title `Root`; `C` child of `P`, p1, `coder`, running, created
+  20, title `Child`; both no own model, 50 tps. Both labels equal the role
+  baseline → omitted. Expected: rows
+  `" 1.coder     Go/Kimi K3.1 Pro      "`,
+  `" ├ Root                       "` + `"▓▓▓░░"` (30 cells: 23 spaces after
+  `Root`),
+  `" └ Child                      "` + `"▓▓▓░░"` (22 spaces after `Child`);
+  `working 1`, `total 1`, title `1/1`.
+  Does not fit: A.16's parent check emits only the child row with `└` (two
+  rows, not three); newest-first swaps the glyphs (`" ├ Child"` then
+  `" └ Root"`).
+- **T58 — one agent in two tabs is one role with two rows.** Charter
+  `[coder]`, `coder.model = "Go/Kimi K3.1 Pro"`, `viewedSessionID = "a"`.
+  `R1` and `R2` are roots of p1. Sessions: `a` child of `R1`, p1, `coder`,
+  running, created 20, title `Tab one`, 50 tps; `b` child of `R2`, p1,
+  `coder`, running, created 10, title `Tab two`, 50 tps. Expected: one coder
+  role, instances ordered `b` then `a`:
+  `" 1.coder     Go/Kimi K3.1 Pro      "`,
+  `" ├ Tab two                    "` + `"▓▓▓░░"` (20 spaces after `Tab two`),
+  `" └ Tab one                    "` + `"▓▓▓░░"` (20 spaces after `Tab one`);
+  `working 1`, `total 1`, title `1/1`.
+  Does not fit: a tab scope emits one row (the viewed tab), and keying
+  sections by agent then deduping instances emits one row too.
+- **T59 — hidden, unknown and no-agent sessions get no panel row.** Charter
+  `[coder]` with `coder.model = "Go/Kimi K3.1 Pro"`; live
+  `[coder, title(hidden)]`. `viewedSessionID = "n"`. Sessions, all p1 and
+  running: `h` root, agent `title`, created 10; `u` root, agent `ghost` (not
+  in the live list), created 20; `n` root, no agent, created 30. Expected: the
+  single idle row `" 1.coder     Go/Kimi K3.1 Pro      "`; `working 0`,
+  `total 1`, title `0/1`.
+  Does not fit: a hidden check that only looks at members, or a live-list
+  lookup without the hidden check, emits `title` (tag row) and `ghost`
+  sections; treating a missing agent as `subagent` emits a third section.
+- **T60 — compact and picker keep the project's running sessions (the F43
+  reading).** Same sources as T59. `collect(sources).map(r => r.sessionID)`
+  equals `["h", "u", "n"]` in host order, so compact renders `sub 3`
+  (`total = 1`). The picker lists the same three: agent fields `title`,
+  `ghost`, `subagent` (`UNKNOWN_AGENT`), each with `unknown model` when
+  nothing resolves (no definition or session models in these sources).
+  Does not fit: narrowing `collect()` to attributable
+  sessions gives `[]` and `sub 0`; a hidden filter gives `["u", "n"]` and
+  `sub 2`; a member filter gives `[]`.
+- **T61 — grace boundary on a temporary row: 29 999 keeps, 30 000 removes.**
+  Charter `[coder]` with `coder.model = "Go/Kimi K3.1 Pro"`; live `plan`
+  (primary, non-builtin, no model). `viewedSessionID = "g"`. Session `g`
+  root p1, agent `plan`, not running, `outcome: "failed"`, created 10,
+  `time.updated = T`, title `Audit`. At `now = T + 29 999`: rows
+  `" 1.plan                            "` (warning text),
+  `" └ Audit                      "` + `"░░░░░"` (grace, warning),
+  `" 2.coder     Go/Kimi K3.1 Pro      "` (idle);
+  `working 0`, `total 1`, title `0/1`; the R4 ticker runs.
+  At `now = T + 30 000`: the plan rows are gone and the coder is
+  `" 1.coder     Go/Kimi K3.1 Pro      "`; title unchanged.
+  Does not fit: `elapsed <= GRACE_MS` keeps the plan row at 30 000; a
+  child-only scope drops `g` at both times.
+- **T62 — overflow folds a temporary row; `N`/`M` stay team-only.** Charter
+  `[coder, designer]` with `coder.model = "Go/Kimi K3.1 Pro"`,
+  `designer.model = "Go/Kimi"`; `viewedSessionID = "A1"`. Coder children
+  `A1`–`A7`, p1, running, created 10–70, titles `A1`–`A7`, 50 tps; a
+  temporary `plan` (primary, non-builtin, no model) with two running
+  in-scope root sessions `P1`, `P2` created 100, 110, titles `P1`, `P2`;
+  designer idle. Expected: coder is the first busy section (oldest 10), 8
+  lines fit; the plan section (3 lines) does not fit at 8 + 3 > 10, so it and
+  the idle designer fold: `more = 4`, no plan row, rows are the coder role
+  plus `" ├ A1"` … `" └ A7"` (each instance head 30 cells: a two-cell title,
+  24 pad and the 1 separator cell, i.e. 25 spaces after the title);
+  `working 1`, `total 2`, title `1/2`; numbers stop at ` 1.`.
+  Does not fit: counting the temporary plan row gives `2/2`; skipping the
+  non-fitting section emits the designer row with `more = 3`.
+- **T63 — only temporary rows working: `0/M`.** Charter `[coder, designer]`
+  with both idle (models `Go/Kimi K3.1 Pro`, `Go/Kimi`); live `build`
+  (builtin, primary); `viewedSessionID = "r"`; one running root session `r`
+  p1, agent `build`, created
+  10, title `Audit`, own model `Go/Grok 4.7`, 50 tps. Expected: rows
+  `" 1.build     [built-in]            "`,
+  `" └ Audit    Go/Grok 4.7       "` + `"▓▓▓░░"`,
+  `" 2.coder     Go/Kimi K3.1 Pro      "`,
+  `" 3.designer  Go/Kimi               "`;
+  `working 0`, `total 2`, title `Project Team Members 0/2`.
+  Does not fit: counting the temporary row gives `1/2`; a member filter drops
+  the build section.
 
 
 ## 7. Known gaps
@@ -2899,15 +3183,17 @@ traceability, not as a task.
 - **G1 (R11)** — No guard around source reads, view building, or colour
   parsing. An exception inside `sources()` or `panel()` leaves the slot
   blank; no toast is shown. `src/tui.tsx` view memo and slot render.
-- **G2 (R3, R14)** — `panel()` scopes instances to the viewed tab's root
+- **G2 (R3, R14, R15)** — `panel()` scopes instances to the viewed tab's root
   family (and, with no `sessionID`, includes running children of every tab
-  and every project). R14 requires child sessions of the active project,
+  and every project). R14 requires sessions of the active project,
   across all tabs, archived excluded, and no instances when the project
-  cannot be resolved. `src/lib/collect.ts` scope block.
-- **G3 (R9, R14)** — The picker applies no project scope: `showDetails` calls
-  `collect(sources(context))`, so running children of every project are
-  listed. R14 requires the team panel's scope (the active project, archived
-  excluded), shared with the panel.
+  cannot be resolved; R15 removes the child-only restriction and widens
+  attribution (G27). `src/lib/collect.ts` scope block.
+- **G3 (R9, R14, R15)** — The picker applies no project scope: `showDetails`
+  calls `collect(sources(context))`, so running sessions of every project are
+  listed. R14 requires the team panel's project scope (archived
+  excluded), shared with the panel; R15 adds parent and main-agent sessions
+  (G27).
 - **G4 (R9)** — The `alt+o` action calls `dialog.clear()` after opening the
   session, which closes the picker; R9 requires it to stay open.
 - **G5 (R7)** — Grace-only sections are emitted after every active section
@@ -2990,7 +3276,9 @@ traceability, not as a task.
   Both bypass the once-per-session guard. Host-call side effect: verified in
   review by inspection, not by a pure-layer fixture (R12). A.8 does not narrow
   the sync gate: a temporary builtin is a visible agent, so its session syncs
-  and its bar fills like a member's (G20). A.11 leaves this gate untouched:
+  and its bar fills like a member's (G20). R15's predicate resolves a member
+  id first, so a member the live list has dropped still syncs (§2.1). A.11
+  leaves this gate untouched:
   width detection is render-only, reads no data layer, and triggers no sync
   (§1.4).
 - **G17 (R6) — closed in code; references refreshed.** The speed computation
@@ -3045,11 +3333,15 @@ traceability, not as a task.
   count. The
   member snapshot's `AgentInfo` values serve member rows; the live list serves
   temporary builtins and R8. `isVisibleChild` stays permissive (any visible
-  agent), or a temporary builtin's messages never sync (G16). R5 arithmetic,
+  agent, plus a snapshot member role resolved first), or a temporary
+  builtin's messages never sync and a member absent from the live list
+  freezes at unknown (G16). R5 arithmetic,
   R6 bars, glyphs, tones and every C1–C34 value are unchanged. **A.14 later
   retunes the role side:** C8 19 → 13 and C38 10 → 4, the role bar/separator
   is removed, and C33/C34 are restated; the instance arithmetic, bars, glyphs
-  and tones here stand.
+  and tones here stand. **R15 later supersedes the row rules:** the temporary
+  mechanism generalises beyond charter builtins and `working` counts team
+  roles only (G27).
 - **G21 (R2, A.9)** — Built-in role rows print the model label today: `roleHead`
   (`src/lib/collect.ts:454-462`) always fits `model` into the column, and every
   busy and idle section carries one (`:606`, `:639`). Required: pass
@@ -3129,6 +3421,23 @@ traceability, not as a task.
   A.10 comparison, `FILL_BANDS`, glyphs, tones, and G16's sync gate.
   (A.14 later retunes the role-only C8/C38/C48/C50 values; the ladder
   mechanics, the instance splits and every A.12 selector value here stand.)
+- **G27 (R1, R2, R3, R7, R9, R15, A.17)** — The code is still child-only and
+  member-only: `collect()` skips a session without `parentID`
+  (`src/lib/collect.ts:262`), `panel()` skips it too (`:871`), `roleFor`
+  admits only a member or a charter-mode visible builtin (`:855-861`), and
+  `working` counts every active section including temporary ones
+  (`:1037-1038`). Required: drop the `parentID` skips in both `collect()` and
+  `panel()`, generalise `roleFor` to any non-hidden live agent (primary
+  included) with the single mechanism of §2.1, mark sections `member` /
+  `primary`, count `working` over team roles only, use `UNKNOWN_MODEL` as the
+  A.10 baseline for a primary temporary row, and suppress its role model text
+  (a built-in keeps the tag). The TUI sync predicate `isVisibleChild` drops
+  its `parentID` check and its primary exclusion and resolves a snapshot
+  member role before the live lookup: it admits any non-hidden
+  agent's session or a session whose agent id is a snapshot member role, so a
+  member absent from the live list still syncs its messages and its bar fills
+  (`src/tui.tsx:259-266`, §2.1). No width, field, glyph or
+  C-number moves.
 - **D1 debug option (temporary diagnostic, not in the contract).** The plugin
   accepts `debug: true` or `debug: "<path>"` and appends one JSONL record per
   recompute; the string form overrides the path. It is opt-in: with `debug`
@@ -3192,7 +3501,8 @@ reading, settled by PM arbitration; F38 is the post-ship host-module fact;
 F39 is A.13's budget arithmetic, settled by PM arbitration; F40 is the
 post-ship local-file hardening fix, settled by the PM as a security fix
 rather than a contract change; F41 is A.14's role-bar scope check and is
-**not opened** (Product already matches the design). F16, F17, F20, F23 and
+**not opened** (Product already matches the design); F43 and F44 are A.17's
+points and are open. F16, F17, F20, F23 and
 F24 are listed with their source rather than as requests for an answer.
 
 - **F1 (R5 width domain).** R5 gives no lower bound on `width`. Below 19 cells
@@ -3239,7 +3549,8 @@ F24 are listed with their source rather than as requests for an answer.
 - **F9 (R1 compact and R9 picker scope) — settled by A.16.** Neither
   requirement originally stated a tab scope for the compact count or the
   picker. R14 now settles it: both use the team panel's project-wide scope
-  (child sessions of the active project, archived excluded). The earlier
+  (sessions of the active project, archived excluded; R15 adds parent and
+  main-agent sessions). The earlier
   design read (compact scoped to the viewed tab, picker global) is
   superseded.
 - **F10 (R10 toggle visibility) — settled by the Product update.** R10 now
@@ -3368,11 +3679,12 @@ F24 are listed with their source rather than as requests for an answer.
   charter mode, and a project file that overrides a builtin id stays
   builtin-classified. Confirm the set and the "definition" proxy, or name the
   host field that carries origin.
-- **F27 (R1 charter with no visible definition, A.8).** A charter mode can have
+- **F27 (R1 charter with no visible definition, A.8; R15 keeps the rule).** A
+  charter mode can have
   `M = 0` (the only definitions are hidden or primary). The design keeps R1's
-  `total > 0` visibility rule, so the panel hides and no temporary builtin row
+  `total > 0` visibility rule, so the panel hides and no temporary row
   can render (the computed title would be `0/0`). Confirm, or say the panel
-  must show a running temporary builtin even when `M = 0`.
+  must show a running temporary row even when `M = 0`.
 - **F28 (R2 exception vs R3 scope, A.8) — settled by A.16.** With R14's
   project-wide scope, a builtin working in another tab of the same project
   now does materialise its temporary row (T54); only a session of another
@@ -3516,6 +3828,22 @@ F24 are listed with their source rather than as requests for an answer.
   No host-scoped source is needed, and Product's "project" is the project id,
   never the whole host list. Fixtures: T46 (project filter, both sides), T47
   (archived exclusion, both sides) and T49 (resolution, both sides).
+- **F43 (R9/R15, compact and picker vs the no-row exclusions) — open.** R15
+  says a session with no agent id, an unknown agent id, or a hidden agent gets
+  no row, and separately that compact `sub N` and the picker cover every
+  in-scope running session. This design reads the no-row rule as a
+  **panel-row** rule: `collect()` keeps the R14 project/archived/running
+  filter with no agent filter (R9 has never applied a member filter), so such
+  sessions still count in `sub N` and list in the picker, labelled
+  `UNKNOWN_AGENT` when the id is absent (T60). The alternative reading narrows
+  `collect()` to attributable sessions and changes T60 to `sub 0`. Confirm
+  which reading R15 intends.
+- **F44 (R15, no-row rule vs the team-role snapshot) — open.** R15 says a
+  session whose agent is not in the host's agent list gets no row. A team role
+  is fixed by the A.8 snapshot and can outlive its live-list entry (S1 keeps
+  the idle row). This design lets the snapshot win: the session nests under
+  the team role (R3). The alternative is to keep the idle team row but drop
+  its instances when the agent is absent from the live list. Confirm.
 
 
 ## 9. Revision notes
@@ -3569,7 +3897,8 @@ F24 are listed with their source rather than as requests for an answer.
   lose their idle rows and appear only as temporary rows while an in-scope
   instance is active or in grace. `total` (`M`) is the member-role count and
   never moves with temporary rows; `working` (`N`) includes them, so `N` can
-  exceed `M` (S4). **Superseded:** R2 previously listed "builtin agents plus project
+  exceed `M` (S4). (R15 later retires that count: temporary rows count in
+  neither `N` nor `M`; see the A.17 note.) **Superseded:** R2 previously listed "builtin agents plus project
   agent definitions" unconditionally, with no mode; §0's Role definition,
   §3's idle predicate, §4's idle list and `total`, and §6's fixtures all
   followed that unconditional set. The member filter is new, not a
@@ -3950,3 +4279,38 @@ F24 are listed with their source rather than as requests for an answer.
   the no-sync paragraph), §3, §4, §5, §6 (intro, C54–C62 retired, the
   one-constant-one-meaning bullets, the A.16 fixture contract, T38–T54), §7
   (G2, G3, G26), §8 (F9, F11, F28, F42), and this note.
+- **A.17 agent-centric amendment.** Human decision at the R15 level: the panel
+  lists agents, and every in-scope session sits under its agent whether it is a
+  parent or a child. **Scope:** R14's project resolution, archived exclusion
+  and cross-tab read stay; `parentID` stops being a scope input. **Rows:** team
+  roles (A.8) always; any other non-hidden live agent with an in-scope instance
+  gets a temporary row while it has one (main agents such as `build`/`plan`,
+  non-member custom agents, and built-ins in either mode). A.8's charter-mode
+  builtin exception is generalised into one `roleFor` rule. Hidden agents,
+  unknown agent ids and sessions with no agent id get no panel row. **Main
+  agents:** no model text on the role row (a built-in keeps the tag) and an
+  `UNKNOWN_MODEL` A.10 baseline, so instance rows show their model.
+  **Counting:** `N` and `M` count team roles only; the `2/1` "N can exceed M"
+  example is retired and `N <= M`. `sub N` counts `collect()`'s in-scope
+  running sessions, parent and main-agent sessions included, and the picker
+  lists the same set (F43 records the no-row reading, F44 the snapshot-vs-live-list
+  reading). **New numbers:** none.
+  R15 moves selection and counting, not a width, field or glyph, so C1–C53
+  keep their values and meanings. **Fixtures:** S1, S4, S7, S8, S9, S10 and S12
+  are rewritten for R15; T48 is rewritten from the A.16 parent exclusion to
+  R15's expected rows, T54's title becomes `0/1`, and T55–T63 pin the new
+  boundaries (built-in main agent, non-builtin main agent, parent + child, two
+  tabs, hidden/unknown/no-agent, compact/picker set, grace 29 999/30 000,
+  temporary-row overflow, `0/M`). **Moved:** the header, the implementation
+  split, §0 (Role/team role, baseline, Instance, View, in-scope session,
+  attributable session), R1 (title, compact), R2 (temporary rows, main-agent
+  row, tag, model slot, counts), R3 (scope, attribution, baseline), R4, R7,
+  R9, the new R15 section, §2 (source rows and the A.17 paragraph), §2.1
+  (role sets, counters, sync predicate), §3, §4, §5, §6 (intro, the A.17
+  fixture contract, the A.17 scenarios), §7 (G2, G3, G20, G27), §8 (F9, F27,
+  F43, F44), and this note.
+  **Known limit:** a TUI sees the sessions of separate `opencode run` processes
+  because every opencode process shares the background service by default
+  (verified 2026-12-19, OpenCode 2.6.4); a process started with `--standalone`
+  or `--server <other url>` runs its own server and is invisible to the TUI.
+  The panel, compact count and picker all inherit it.
