@@ -8,7 +8,7 @@ A live status panel for agents and subagents in the [OpenCode](https://opencode.
 
 When your agents work in several sessions at once, OpenCode hides what each one is doing. This plugin puts it in the sidebar as one list by agent: which agents exist, which are working right now and on which session, which model each session actually runs on, and how fast it is producing output. Main agents such as `build` and `plan` are listed alongside your subagents, parent and child sessions alike, across every tab of the current project.
 
-It is most useful when your subagents run on different models from your main agent: you can confirm at a glance that each one is using the model you configured, without opening its session.
+It is most useful when your subagents run on different models from your main agent: you can confirm at a glance that each one is using the model you configured, without opening its session. This includes if you use different harness as main orchestrator (ex.Claude Code) and opencode CLI as workers.
 
 Version in this repo: `1.7.0`. Latest on npm: see the badge above.
 
