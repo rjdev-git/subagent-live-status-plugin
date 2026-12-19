@@ -3,9 +3,10 @@
 Live subagent-model status for the OpenCode TUI: a panel shows the project's
 subagent team — which roles exist, which are working, on which model, and how
 full each model's context window is. A second section lists every active
-session of the project, parent or child, with the model running it.
+session of the project, parent or child, with the agent and model running
+it.
 
-Requirements R1-R13 are the contract. Numbers here are binding: any change to
+Requirements R1-R14 are the contract. Numbers here are binding: any change to
 one moves its design section and its boundary test fixtures in the same
 commit.
 
@@ -274,3 +275,31 @@ panel and lists the project's sessions with the model running each one.
   blanks the team panel.
 - Out of scope for now: opening a session from this section, and listing
   parent sessions in the `/subagents` picker.
+
+## R14 — Agent name on Active Sessions entries (human decision A.16)
+
+The second line of every Active Sessions entry (R13's `└` line) shows the
+agent running the session beside its model, instead of the model alone.
+
+- Applies to every entry the section lists: running entries and the
+  last-active fallback entry, parent (root) and child sessions alike. A
+  parent session shows its primary agent (for example `build` or `plan`); a
+  child session shows its subagent (for example `coder` or
+  `code-reviewer`, as defined in `.opencode/agents`).
+- Agent text: the same name the team panel's role row shows for that agent
+  (R2) — the agent definition's display name, else the session's agent id.
+- Format: the team panel role row's format (R2, R5), not a free-text join.
+  After the `└ ` prefix, the line's remaining width splits into an agent
+  name field and a model field with one gap cell between them, by the same
+  proportional rule as the role row (name 40% rounded, model the remainder)
+  and the same floors. The agent name clips with `…` when it exceeds its
+  field; the model is R8's short `Provider/Model` label clipped by R5's
+  provider/model split rule. No separator character is added between the
+  two fields.
+- Narrow widths: the truncation rules are the role row's. When a floor
+  binds, the design applies the role row's fallback behaviour adapted to
+  the line's width; every line stays exactly the team panel's row width.
+- A session that carries no agent id shows its model alone across the whole
+  field, as R13 did before R14.
+- Unchanged: the title line, nesting, indent, order, the 6-line cap and
+  `+N more`, colours, visibility, and the team panel itself.
