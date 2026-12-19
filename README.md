@@ -4,23 +4,13 @@
 [![npm version](https://img.shields.io/npm/v/subagent-live-status-plugin.svg)](https://www.npmjs.com/package/subagent-live-status-plugin)
 [![TypeScript](https://img.shields.io/badge/TypeScript-100%25-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 
-A live status panel for subagents in the [OpenCode](https://opencode.ai) terminal UI.
+A live status panel for agents and subagents in the [OpenCode](https://opencode.ai) terminal UI.
 
-When your main agent hands work to subagents, OpenCode hides what they are doing inside child sessions. This plugin puts it in the sidebar: which subagents exist, which are working right now, which model each one actually runs on, and how fast it is producing output. It covers every tab of the current project, so a subagent started from another tab, or by another tool, shows up the same way.
+When your agents work in several sessions at once, OpenCode hides what each one is doing. This plugin puts it in the sidebar as one list by agent: which agents exist, which are working right now and on which session, which model each session actually runs on, and how fast it is producing output. Main agents such as `build` and `plan` are listed alongside your subagents, parent and child sessions alike, across every tab of the current project.
 
 It is most useful when your subagents run on different models from your main agent: you can confirm at a glance that each one is using the model you configured, without opening its session.
 
-<img src="./docs/images/opencode-window.png" alt="OpenCode with three subagents running in the team panel in the sidebar" width="85%" />
-
-<p>
-  <img src="./docs/images/panel-working.png" alt="Team panel while three subagents are working" width="44%" />
-  &nbsp;
-  <img src="./docs/images/panel-idle.png" alt="Team panel when nothing is running" width="44%" />
-</p>
-
-Real captures from OpenCode 2.6.4 with plugin 1.5.0, in a project with four agent definitions. Top and left: the main agent has dispatched two `code-reviewer` instances and one `designer` instance (the demo subagents only sleep, so their speed bars stay empty). Right: nothing running, so every role is grey. Colours follow your OpenCode theme and each agent's `color`.
-
-Version in this repo: `1.6.0`. Latest on npm: see the badge above. Project-wide scope arrives with `1.6.0`; until that version is published, npm installs get the older tab-scoped panel.
+Version in this repo: `1.7.0`. Latest on npm: see the badge above.
 
 ## Quick start
 
@@ -40,38 +30,40 @@ The panel appears in the sidebar as soon as OpenCode knows at least one subagent
 
 ## User guide
 
-A typical session: you ask your main agent for something, it dispatches subagents, and the sidebar shows each one appear under its role with its model and a live speed bar. Glance at the colours to see who is working, at the model to check it is the one you configured, and at the boxes to see whether it is producing or stalled. Type `/subagents` to jump into any running subagent's session. When the work finishes, the rows fold away.
+A typical session: you ask your main agent for something, it dispatches subagents, and the sidebar shows each agent with the sessions it is working on, each with its model and a live speed bar. Glance at the colours to see who is working, at the model to check it is the one you configured, and at the boxes to see whether it is producing or stalled. Type `/subagents` to jump into any running session. When the work finishes, the rows fold away.
 
 ### Team panel
 
-The panel is a tree. Each top-level row is a subagent role (an agent definition); each running instance of that role nests under it with its session title, its model (only when it differs from the role's model), and a speed bar.
+The panel is a tree. Each top-level row is an agent; each session that agent is running nests under it with its session title, its model (only when it differs from the agent's model), and a speed bar. It does not matter whether the session is a top-level session or a subagent session: the panel shows which agent is working on which session.
 
 ```text
 Project Team Members 2/4
- 1.coder        Go/GLM-5.3
+ 1.build
+ └ Ship R15 Zen/Opus 5.5      ▓▓▓░░
+ 2.coder        Go/GLM-5.3
  ├ Implement sessions panel   ▓▓▓▓░
  └ Add bou… Go/Grok 4.7       ▓▓░░░
- 2.explore      [built-in]
+ 3.explore      [built-in]
  └ Inspect repo layout        ▓░░░░
- 3.code-review… Go/Kimi K3.1
+ 4.code-review… Go/Kimi K3.1
  └ Review collect.ts diff     ░░░░░
- 4.design-revi… Go/Kimi K3.1
- 5.designer     Claude/Sonnet 4.5
+ 5.design-revi… Go/Kimi K3.1
 ```
 
 Reading it:
 
-- `2/4` in the title means 2 roles are working out of the 4 defined in `.opencode/agents`. The temporary `explore` row is not counted in the 4.
-- A grey role is idle. A coloured role has at least one running instance; the colour comes from the agent definition's `color`, or the theme's success green when none is set.
-- `├` and `└` rows are running instances, one per running child session of the current project, whichever tab it runs in.
-- `[built-in]` marks one of OpenCode's built-in agents (such as `explore`) rather than one of your own definitions. Its role row shows no model; its instance rows do.
-- An instance's model is shown only when it carries information: when the session runs on a different model from its role's definition (for example a per-session override), or when the model is unknown. In the example, the second `coder` instance was started on Grok instead of the role's GLM, so its model is shown; the first runs the role's default, so its title gets the space.
-- A finished instance disappears at once. A failed or interrupted one stays for 30 seconds in the theme's warning colour, then folds back into its role. In the example, `code-reviewer` just failed.
-- The body holds 10 lines. Anything beyond folds into one line, `+2 more · /subagents`, and a role is never split from its instances.
+- `2/4` in the title means 2 of the 4 agents defined in `.opencode/agents` are working. Only your own definitions count: the temporary `build` and `explore` rows count in neither number.
+- `build` is a main agent. Main agents, and OpenCode's built-in agents, get a row only while they have a running session, and disappear when it ends. A main agent's row shows no model, so its sessions show theirs.
+- A grey agent is idle. A coloured agent has at least one running session; the colour comes from the agent definition's `color`, or the theme's success green when none is set.
+- `├` and `└` rows are sessions, one per running session of the current project, top-level or subagent, whichever tab it runs in.
+- `[built-in]` marks one of OpenCode's built-in agents (such as `explore`) rather than one of your own definitions. Its agent row shows no model; its session rows do.
+- A session's model is shown only when it carries information: when the session runs on a different model from its agent's definition (for example a per-session override), or when the model is unknown. In the example, the second `coder` session was started on Grok instead of the agent's GLM, so its model is shown; the first runs the agent's default, so its title gets the space.
+- A finished session disappears at once. A failed or interrupted one stays for 30 seconds in the theme's warning colour, then folds back into its agent. In the example, `code-reviewer` just failed.
+- The body holds 10 lines. Anything beyond folds into one line, `+2 more · /subagents`, and an agent is never split from its sessions.
 
-Roles with running instances come first, longest-running first; idle roles follow alphabetically.
+Agents with running sessions come first, longest-running first; idle agents follow alphabetically.
 
-The speed bar measures the instance's own output: output tokens divided by the time they took to stream. Each box is a speed band, not a proportional fraction:
+The speed bar measures the session's own output: output tokens divided by the time they took to stream. Each box is a speed band, not a proportional fraction:
 
 | Boxes | Output speed |
 | --- | --- |
@@ -82,13 +74,13 @@ The speed bar measures the instance's own output: output tokens divided by the t
 | `▓▓▓▓░` | 70 to 100 |
 | `▓▓▓▓▓` | above 100 |
 
-### Project-wide scope
+### What counts
 
-The panel is not limited to the tab you are viewing. A subagent session counts when it belongs to the current OpenCode project, so one started from another tab, or by another tool such as Claude, makes its role go active here too, with its own instance row and speed bar. The `N` in the title, the `+N more` fold, the `sub N` compact count and the `/subagents` picker all use the same project-wide set. Sessions of other projects and archived sessions never appear, and top-level (parent) sessions never get a row: only subagent sessions do. If OpenCode cannot tell which project you are in, the roles show as idle rather than guessing.
+A session shows when it belongs to the current OpenCode project and is running (or inside its 30-second failure window), in any tab, started by you, by a subagent dispatch, or by another tool such as `opencode run` or Claude. The `+N more` fold, the `sub N` compact count and the `/subagents` picker use the same set. Sessions of other projects, archived sessions, sessions of hidden background agents, and sessions with no agent never appear. If OpenCode cannot tell which project you are in, the agents show as idle rather than guessing. A job started with `opencode run --standalone` uses its own private server, so the panel cannot see it.
 
 ### Compact mode
 
-If you want less on screen, compact mode replaces the whole panel with one line, where the number is the count of running subagents:
+If you want less on screen, compact mode replaces the whole panel with one line, where the number is the count of running sessions:
 
 ```text
 sub 3
@@ -100,11 +92,11 @@ Toggle it from the command palette with `Toggle compact subagent status` (the ch
 
 | Command | What it does |
 | --- | --- |
-| `/subagents` | Opens a searchable picker of running subagents. `/subagent-models` is an alias. |
+| `/subagents` | Opens a searchable picker of running sessions. `/subagent-models` is an alias. |
 | `Show running subagent models` (palette) | Opens the same picker. |
 | `Toggle compact subagent status` (palette) | Switches between the full panel and `sub N`. Shown but disabled when the `compact` option forces a mode. |
 
-The picker lists each running subagent of the project, whichever tab it runs in, with its agent name, model, session title, elapsed time, and session ID. Type to filter across all of them, or pass a filter directly, as in `/subagents explore`. Press Enter to open the selected session, or `alt+o` to open it and keep the picker open. Set the `bind` option to open the picker with a key.
+The picker lists each running session of the project, main-agent sessions included, whichever tab it runs in, with its agent name, model, session title, elapsed time, and session ID. Type to filter across all of them, or pass a filter directly, as in `/subagents explore`. Press Enter to open the selected session, or `alt+o` to open it and keep the picker open. Set the `bind` option to open the picker with a key.
 
 ## Configuration
 
@@ -140,14 +132,14 @@ A `debug` option exists for troubleshooting; it is not part of the requirements 
 
 ## How it works
 
-Which roles the panel lists depends on your project, decided once when the session starts:
+Which agents always have a row depends on your project, decided once when the session starts:
 
-- If the project has at least one agent definition in `.opencode/agents`, the panel lists only those definitions. OpenCode's built-in agents get a temporary `[built-in]` row only while one of their sessions is running in this project, and `M` in the title counts your definitions only.
-- Otherwise, the panel lists all of OpenCode's discovered agents.
+- If the project has at least one agent definition in `.opencode/agents`, those definitions always have a row, and `M` in the title counts them.
+- Otherwise, all of OpenCode's discovered subagents always have a row.
 
-In both cases agents marked `hidden: true` and primary agents are left out. Adding or removing a definition mid-session takes effect from the next session.
+Any other agent, such as a main agent (`build`, `plan`) or a built-in, gets a temporary row only while it has a running session in this project. Agents marked `hidden: true` never get a row. Adding or removing a definition mid-session takes effect from the next session.
 
-Each instance's model is resolved in this order, first hit wins:
+Each session's model is resolved in this order, first hit wins:
 
 1. the session's own model,
 2. the model in the agent's definition,
@@ -156,7 +148,7 @@ Each instance's model is resolved in this order, first hit wins:
 
 The picker shows the full label, `ProviderName/ModelName` plus ` (variant)` when there is one. The sidebar uses a short form: the provider's last word (`OpenCode Go` becomes `Go`) and no variant.
 
-The plugin syncs each running subagent session and its messages into OpenCode's TUI data layer when the session appears and as its messages stream, so the model and speed stay current. If anything inside the plugin fails, the error shows as an OpenCode toast; the sidebar is never left blank.
+The plugin syncs each running session and its messages into OpenCode's TUI data layer when the session appears and as its messages stream, so the model and speed stay current. If anything inside the plugin fails, the error shows as an OpenCode toast; the sidebar is never left blank.
 
 ## Install from source
 
@@ -194,17 +186,12 @@ src/index.ts             plugin bootstrap entry
 src/tui.tsx              TUI slots, commands, picker, and width measurement
 src/lib/collect.ts       pure view model: role tree, model resolution, layout
 src/lib/collect.test.ts  unit tests for the view model
-docs/Product.md          numbered requirements (R1-R14), the behaviour contract
+docs/Product.md          numbered requirements (R1-R15), the behaviour contract
 docs/design.md           design that implements the requirements
-docs/images/             README images
 AGENTS.md                how changes flow through the role pipeline
 ```
 
 Changes follow a fixed path: a requirement is agreed and numbered in `docs/Product.md`, the design in `docs/design.md` is updated and reviewed, and only then is code written and reviewed against it. Every number in the requirements (row widths, the 10-line cap, the 30-second window, the speed bands) is pinned by tests on both sides of its boundary. If you want to propose a change, open an issue describing the behaviour you want; see `AGENTS.md` for the full process.
-
-## Upgrading from `opencode-subagent-model`
-
-This project was previously published as `opencode-subagent-model`. The plugin id, storage namespace, and command ids changed with the rename, so after switching packages your saved compact toggle resets once.
 
 ## License
 
