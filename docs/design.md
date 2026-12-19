@@ -1,6 +1,6 @@
 # Design — subagent-live-status-plugin
 
-Binding design for R1–R13 of `docs/Product.md`. `docs/Product.md` is the
+Binding design for R1–R14 of `docs/Product.md`. `docs/Product.md` is the
 contract; this document is how the contract is realised. Precedence:
 `docs/Product.md` > this document > code. Requirement sections restate the
 contract numbers; §6 is the single place where those numbers are bound to
@@ -10,7 +10,7 @@ Implementation split:
 
 | Layer | File | Owns |
 | --- | --- | --- |
-| pure view model | `src/lib/collect.ts` | role/instance selection, ordering, model resolution, clipping, bar arithmetic, grace state, numbering, overflow, the Active Sessions tree (R13) |
+| pure view model | `src/lib/collect.ts` | role/instance selection, ordering, model resolution, clipping, bar arithmetic, grace state, numbering, overflow, the Active Sessions tree (R13) and its agent-name line (R14) |
 | TUI | `src/tui.tsx` | host sources, theme colours, glyph rendering, 1 s ticker, slots, commands, picker, two-section render, per-section error guards |
 | bootstrap | `src/index.ts` | plugin registration only |
 
@@ -104,8 +104,13 @@ testable from plain data.
   makes the entry a root at depth 0. The indent
   `min(depth, SESSIONS_MAX_INDENT_LEVELS) × SESSIONS_INDENT_CELLS` is what
   C58 caps. **Entry (R13)** — one
-  listed session's two lines: its title line and its `└` model line. Both
-  lines share the entry's indent and colour.
+  listed session's two lines: its title line and its `└` line (R14: the agent
+  field, one gap, and the model field; model only when the session carries no
+  agent id). Both lines share the entry's indent and colour. **R14 terms.**
+  **Agent text** — `nameOf(session.agent)`: the live definition's non-empty
+  display name for that id, else the id (§R14). **A.16 rest** — the cells the
+  agent/model split divides: `W − indent − 3`, the post-prefix field minus the
+  one gap cell (C67).
 
 ## R1 — Always-visible team panel
 
@@ -777,6 +782,10 @@ R11 guard; it shares no row, counter or fold with the team panel.
   adopted `W` per pass serves both sections, and in `prompt.footer` it is the
   configured width raised to `MIN_ROW_CELLS = 19`, exactly as for the team
   panel (F34).
+  R14 (A.16) extends this line: when the session carries an agent id, the
+  field after `└ ` is the A.16 agent field, one gap, and the A.16 model field
+  (§R14). The `modelLine` formula above is the no-agent-id shape and stays
+  byte-identical for it.
 - **Nesting.** Depth is the number of listed ancestors above the session. Walk
   `parentID` upward with a visited set: count a step when that id is listed,
   and keep walking through unlisted sessions, so a running grandchild of an
@@ -830,6 +839,92 @@ R11 guard; it shares no row, counter or fold with the team panel.
   unnumbered (no role-number field).
 - **Out of scope (Product):** opening a session from this section, and listing
   parent sessions in the `/subagents` picker.
+
+## R14 — Agent name on Active Sessions entries (human decision A.16)
+
+The `└` line of every Active Sessions entry (R13) shows the agent running the
+session beside its model. The line keeps R13's indent and `└ ` prefix; after
+the prefix its remaining width splits into an agent name field and a model
+field with one gap cell between them, by the role row's proportional rule and
+floors (R2, R5, §1.1). The title line, nesting, indent, order, the two-line
+entry, the 6-line cap and `+N more`, colours, visibility and the team panel are
+unchanged.
+
+- **Which entries.** Every listed entry: running and last-active, root and
+  child, any depth. The last-active fallback entry uses exactly the same line,
+  in its muted colour. The section has no member filter (R13), so a parent
+  session of a primary agent (`build`, `plan`) is listed and named like any
+  other.
+- **Agent text.** The role row's name rule (R2): the live definition's
+  display name, else the id. `agentText = nameOf(session.agent)`, where
+  `nameOf(id)` is the first non-empty `name` among `sources.agents` entries
+  whose `id` is `id`, else `id`. A plain `??` is not the rule: an empty-string
+  name is not a display name, so the id is used. A missing definition renders
+  the id (data, not an error, R11).
+- **No agent id.** A session whose `agent` is not a non-empty string renders
+  R13's model-only line byte for byte: the whole field after `└ ` is the model
+  field `L(d)`, with no agent field and no gap. This is the only entry shape
+  unchanged from R13.
+- **No tag.** `[built-in]` is the team panel's model slot (A.9), never a name:
+  a session run by a built-in agent shows its definition display name like any
+  other.
+- **Model text.** R8's short `Provider/Model` label (`UNKNOWN_MODEL` when no
+  ref resolves), clipped by §1.3's split rule inside the model field. There is
+  no separate text cap on this line: R13 had none, and
+  `INSTANCE_MODEL_CELLS`/`ROLE_MODEL_MAX_CELLS` are team-row fields.
+
+**Layout arithmetic.** `W` is the team panel's adopted width (§1.4, C47) and
+`indent = sessionIndent(d)` (C56, C58):
+
+```
+L(d)     = W − indent − SESSIONS_MODEL_PREFIX_CELLS                       // C57, R13's modelField
+rest(d)  = L(d) − SESSIONS_AGENT_GAP_CELLS                                 // W − indent − 3 (C67)
+A(d)     = roundHalfUp(rest × SESSIONS_AGENT_SHARE)                        // C63: 2/5, half-up (§1.4)
+M(d)     = rest − A
+binds(d) = A < SESSIONS_AGENT_MIN_CELLS || M < SESSIONS_MODEL_MIN_CELLS    // C64, C65
+Af(d)    = max(0, min(SESSIONS_AGENT_FALLBACK_CELLS, rest − SESSIONS_MODEL_MIN_CELLS))   // C68, C65
+Mf(d)    = rest − Af
+
+agent id present, !binds:
+  line = indent + "└ " + padCells(clip(agentText, A), A)
+         + " ".repeat(SESSIONS_AGENT_GAP_CELLS) + padCells(fitModel(label, M), M)
+agent id present, binds:
+  line = indent + "└ " + padCells(clip(agentText, Af), Af)
+         + " ".repeat(SESSIONS_AGENT_GAP_CELLS) + padCells(fitModel(label, Mf), Mf)
+no agent id:
+  line = indent + "└ " + padCells(fitModel(label, L), L)                   // R13 exactly
+```
+
+Every branch is exactly `W` cells:
+`indent + 2 + A + 1 + M = indent + 2 + rest + 1 = indent + 2 + L = W`, the
+fallback is the same with `Af + Mf = rest`, and the no-agent branch is
+`indent + 2 + L = W`.
+
+- **Floors.** The role row's values (C64, C65). In-domain (`W >= 19`, depth cap
+  5, C58) `rest = W − indent − 3 >= 6`, so the share's model field is never
+  below 4 and only the name floor binds (rest 6–13); the model floor is a
+  guard. rest 14 is the first clearing value (`A 6 / M 8`); rest 13 binds
+  (`A 5`).
+- **Fallback.** The role row's fixed name width, adapted to this line: the
+  agent takes `SESSIONS_AGENT_FALLBACK_CELLS = 9` cells while the model keeps
+  its 4-cell floor, so `rest >= 13` gives exactly `9 / rest − 9` and below it
+  the name yields cells to the model (`rest 12 → 8/4`, `rest 6 → 2/4`). A split
+  is never half-applied.
+- **Path independence (design choice).** The split is a function of `W` and
+  depth alone: `dynamic` is not an input and `sessionsPanel`'s signature is
+  unchanged. R14 names only a floor bind as the fallback trigger, and R13's
+  line never consulted detection; the role row's `binds || !dynamic` rule is
+  not carried over because this line has no pre-A.11 fixed arithmetic of its
+  own.
+- **Below the domain (guard only).** At `rest <= 4` the `max(0, …)` gives
+  `Af = 0`: the pseudocode above keeps the gap and a zero-width agent field,
+  so the model field is `Mf = rest = L − 1`, not the no-agent branch's `L`.
+  Dropping the gap and rendering `L` would need an explicit `Af === 0` branch.
+  In-domain (`rest >= 6`) it cannot run.
+- **Pure shape.** No field of `SessionsEntry` changes: `modelLine` carries the
+  new string and `state`/`agentColor` keep their R13 meaning. The TUI renders
+  the line verbatim and composes no text, so every A.16 fixture is pinned
+  through `sessionsPanel()`.
 
 ---
 
@@ -1149,6 +1244,12 @@ The picker label uses a plain `clip(label,
 PICKER_MODEL_CELLS)` — the split rule is not applied there (R9) — and the
 picker agent uses `clip(agent, PICKER_AGENT_CELLS)` with the same `clip` rule
 (§1.3, C24, C28, F16).
+
+Active Sessions lines (R13, R14) have no separate model text cap: with no
+agent id the model field is `L(d) = W − indent − SESSIONS_MODEL_PREFIX_CELLS`
+(§R13), and with an agent id it is the A.16 model field `M(d)` or `Mf(d)`
+(§R14). The split rule above applies to each; the A.16 agent field uses the
+plain `clip` rule with its own field as the budget.
 
 ### 1.4 Width detection and row width (A.11, three-rung ladder at A.12)
 
@@ -1582,7 +1683,7 @@ recompute.
 
 | Source | Provides | Feeds |
 | --- | --- | --- |
-| `context.data.location.agent.list(location)` | id, name, model, mode, hidden, color | member-set snapshot (mode, member roles, `M`); definitions for temporary builtin rows; agent models/colours/names; R8 step 2; live definition model as the A.10 role baseline for a temporary row; R13 entry colour (live list by `session.agent`) |
+| `context.data.location.agent.list(location)` | id, name, model, mode, hidden, color | member-set snapshot (mode, member roles, `M`); definitions for temporary builtin rows; agent models/colours/names; R8 step 2; live definition model as the A.10 role baseline for a temporary row; R13 entry colour and R14 agent text (live list by `session.agent`) |
 | member-set snapshot (TUI, A.8) | `MemberSet` from `memberSet(agent.list)` on the first render per location | `view.mode`, member idle rows, `total` (`M`), temporary-row classification (§2.1), A.10 role baseline for member rows |
 | `context.data.session.list()` | sessions, root and child: id, parentID, agent, model, title, outcome, time (created, updated, archived), projectID, location | instance set, attribution to a role, title, grace eligibility; R13 project and archived filters, then the running set or last-active candidate |
 | `context.data.session.get(id)` | one session by id | ancestor walk for R8; R13 nesting walk; R13 active project id from the viewed session; session open |
@@ -1655,6 +1756,10 @@ cache reads inside the same pass: no `project.sync`, no new host event, and a
 project-list change re-runs the pass through the ordinary reactive read. It is
 recomputed every pass like the team view, has no timer (no grace window), and
 its width is the same adopted `W` (§1.4), never a second measurement.
+R14 adds no source either: its agent text reads the same live agent list the
+entry colour already reads, and `session.agent` is already on the
+`session.list()` row; no sync, no subscription, no timer is added, and G16's
+gate keeps its triggers and bypass.
 
 ### 2.1 Member selection (A.8)
 
@@ -1829,7 +1934,9 @@ the messages cannot yield a speed (§R6).
   success green, with an unparseable colour falling back silently); the
   fallback-state entry and the `+N more` line are `theme.text.muted`; the R11
   fallback line is muted. The section carries no fill cells, so `barTone` is
-  never called for it.
+  never called for it. R14 adds the agent text to the same line under the same
+  rule: the whole line, agent field included, takes the entry's colour; no new
+  tone and no new state.
 - The panel is hidden at `total = 0`; compact is shown at `total > 0` and is
   the only line then. R13's section is hidden in compact regardless of its
   own session count.
@@ -1913,7 +2020,9 @@ is independent of the sidebar width; R10's palette commands are unchanged.
 R13 (A.15) adds no resolution step either: its entries print
 `resolvedShort(modelRef(session, sources))`, the same helper and the same
 short label as C35, and its last-active choice reads only timestamps, never a
-model.
+model. R14 changes no resolution step either: it narrows the model field, so
+only where the same short label clips moves; `UNKNOWN_MODEL` and the §1.3
+split rule are unchanged.
 
 ## 6. Contract numbers
 
@@ -1923,7 +2032,8 @@ which counts as one cell. Values are exact, not shapes; a fixture that
 asserts only width or "contains" does not satisfy R12.
 
 C37–C53 are A.11/A.12's dynamic-width numbers. C54–C62 are A.15's Active
-Sessions numbers; no existing number moved. A.14 retunes the role-only
+Sessions numbers; C63–C68 are A.16's agent-name numbers for the same section's
+`└` line; no existing number moved. A.14 retunes the role-only
 numbers: C8 `ROLE_FIXED_CELLS` 19 → 13, C38 `ROLE_REST_FIXED_CELLS` 10 → 4,
 C48 rewritten for `rest = W − 4`, and C50's field follows C48; `ROLE_BAR_GAP_CELLS`
 is deleted and C15 becomes the instance separator rule only. C7, C21, C33,
@@ -1940,7 +2050,7 @@ rewritten as the omitted-model absorption rule with the path-invariant budget
 value and gains the A.13 branch sentence.
 A row string quoted by C2 or C5–C36 is a **fallback-path** fixture unless its row
 says otherwise: the column arithmetic is path-independent, only the field
-sizes and the text inside them move (§1.1, §1.2, §1.4). C54–C62 quote Active
+sizes and the text inside them move (§1.1, §1.2, §1.4). C54–C68 quote Active
 Sessions lines, not team rows: each quoted line is exactly `W` cells, and the
 row states its `W`.
 
@@ -2003,12 +2113,18 @@ row states its `W`.
 | C54 | `SESSIONS_BODY_MAX_LINES` | 6 | Active Sessions body lines (entry lines only; title and `+N more` excluded) | 3 running root sessions created 10/20/30, W 35 → 3 entries = 6 lines, `more = 0`, title line `"Active Sessions 3"` + 18 spaces (35) | 4 running roots created 10/20/30/40 → 3 entries (6 lines), `more = 1`, `"+1 more"` + 28 spaces, title line `"Active Sessions 4"` + 18 spaces; the 40 session has no entry; a 4-entry body (8 lines) fails | R13 |
 | C55 | `SESSIONS_ENTRY_LINES` | 2 | lines per entry: one title line + one `└` model line; an entry is emitted whole or not at all | 1 entry at W 35, title `Root`, model `Go/Kimi K3.1 Pro` → `"Root                               "` (35) and `"└ Go/Kimi K3.1 Pro                 "` (35) | with 4 running roots the 4th entry folds whole: no 7th line, no dangling title without its model line, no model line without its title; `more = 1` | R13 |
 | C56 | `SESSIONS_INDENT_CELLS` | 2 | cells added per nesting level to both lines of an entry | W 35, depth 1, title `Inspect modules`, model `Go/Grok 4.7` → title line `"  Inspect modules"` + 18 spaces (35), model line `"  └ Go/Grok 4.7"` + 20 spaces (35) | depth 2 → 4 spaces: `"    Inspect modules"` + 16; a 1-cell-per-level rule gives 2 spaces at depth 2 and fails; depth 1 with 1 cell gives `" Inspect modules"` | R13 |
-| C57 | `SESSIONS_MODEL_PREFIX_CELLS` | 2 | the `└` glyph (1 cell) plus one space before the model field on an entry's second line | W 35, depth 0, model `Go/Grok 4.7` → `"└ Go/Grok 4.7"` + 22 spaces = 35 (model field 33) | W 19, depth 5: indent 10, model field 7 → `"          └ Go/Gro…"` (19); a 1-cell prefix gives `"          └Go/Grok…"` (19 cells); a 3-cell prefix leaves a 6-cell field rendering `Go/Gr…` | R13 |
+| C57 | `SESSIONS_MODEL_PREFIX_CELLS` | 2 | the `└` glyph (1 cell) plus one space: the prefix before whatever field or field group follows on an entry's second line (the model field alone, or the A.16 agent/gap/model group) | W 35, depth 0, model `Go/Grok 4.7` → `"└ Go/Grok 4.7"` + 22 spaces = 35 (model field 33) | W 19, depth 5: indent 10, model field 7 → `"          └ Go/Gro…"` (19); a 1-cell prefix gives `"          └Go/Grok…"` (19 cells); a 3-cell prefix leaves a 6-cell field rendering `Go/Gr…` | R13 |
 | C58 | `SESSIONS_MAX_INDENT_LEVELS` | 5 | depth cap: `sessionIndent(depth) = min(depth, 5) × SESSIONS_INDENT_CELLS`, at most 10 cells | synthetic `sessionIndent(5)` at W 19: indent 10 → title field 9, model field 7, model line `"          └ Go/Gro…"` (19) | `sessionIndent(6)` at W 19: the same 10-cell indent and the same line, never a 12-cell indent. Guard fixture: the 6-line body emits at most 3 entries, whose pre-order depth is at most 2, so no rendered row reaches the cap; a fixture expecting 12 fails | R13 |
 | C59 | `SESSIONS_TITLE_PREFIX` | `Active Sessions` | title text before the count (running state) or before C60 (fallback state) | 1 running → `"Active Sessions 1"` + 18 spaces (35); 12 running → `"Active Sessions 12"` + 17 spaces | count 0 never renders: `Active Sessions 0` fails because no running state has 0 and the fallback uses C60; W 19: count 999 → `"Active Sessions 999"` exactly 19, count 1000 → `"Active Sessions 10…"` (19) | R13 |
 | C60 | `SESSIONS_LAST_ACTIVE_SUFFIX` | ` · last active` (U+00B7, 14 cells) | suffix of the fallback-state title after C59 | W 35 → `"Active Sessions · last active"` + 6 spaces (29 + 6); W 29 → the same string with no pad | W 28 → `"Active Sessions · last acti…"` (28); W 19 → `"Active Sessions · …"` (19) | R13 |
 | C61 | `SESSIONS_MORE_TEXT` | `+${n} more` | overflow line text, muted and padded to W; `n` = folded sessions | 4 running roots, cap 6 → `"+1 more"` + 28 spaces (35) | the same case folds 2 body lines but reads `+1 more`: a line count gives `+2 more` and fails; the team suffix is a different field: `"+1 more · /subagents"` fails; W 19 → `"+1 more"` + 12 spaces | R13 |
 | C62 | `SESSIONS_UNAVAILABLE_TEXT` | `active sessions unavailable` (27 cells) | R11 fallback line when the section throws and has no last good view; muted and padded to W | W 35 → `"active sessions unavailable"` (27) + 8 spaces | the team fallback `subagent status unavailable` is a different field and fails the pin; W 19 → `"active sessions un…"` (19); a fixture that renders a title before the fallback fails | R11, R13 |
+| C63 | `SESSIONS_AGENT_SHARE_NUM` = 2, `SESSIONS_AGENT_SHARE_DEN` = 5 | 2/5 of the A.16 rest | session agent field share, rounded half-up (§1.4) | rest 32 (W 35, depth 0) → 13 (12.8); rest 14 (W 19, depth 1) → 6 (5.6, the first clearing value) | rest 13 (W 20, depth 2) → 5 (5.2, below C64's floor → fallback); rest 12 (W 19, depth 2) → 5; rest 6 (W 19, depth 5) → 2 | R14 |
+| C64 | `SESSIONS_AGENT_MIN_CELLS` | 6 | agent name field floor (A.16 proportional path) | rest 14 → `A 6`, the split applies (T49) | rest 13 → `A 5` → fallback (C68, T54) | R14 |
+| C65 | `SESSIONS_MODEL_MIN_CELLS` | 4 | A.16 model field floor; also the fallback's model clamp | rest 6 (W 19, depth 5) → `M 4` in the share (2/4) and `Mf 4` in the fallback (T55) | synthetic rest 5 → `A 2`, `M 3` → binds; the guard is why in-domain `rest >= 6` always leaves the model 4 | R14 |
+| C66 | `SESSIONS_AGENT_GAP_CELLS` | 1 | space between the agent field and the model field | T49: exactly one space between the 6-cell agent field and `Go/Grok…` | a split that folds the gap into the rest gives `A 6 / M 9` at the same line and renders `"  └ coder Go/Grok …"` (19 cells) instead of the pinned `"  └ coder  Go/Grok…"` | R14 |
+| C67 | `SESSIONS_AGENT_REST_FIXED_CELLS` | 3 (`└ ` prefix 2 + agent gap 1) | cells outside the A.16 split: `rest = W − indent − 3` | W 35, depth 0 → rest 32 → 13/19 (T46) | the indent is subtracted: at depth 2 (indent 4) rest is 28, not 32; a rest of 32 renders a 39-cell line and fails the width pin. Reusing `INSTANCE_REST_FIXED_CELLS` (10) gives rest 25 → `A 10 / M 15` and never T46's string | R14 |
+| C68 | `SESSIONS_AGENT_FALLBACK_CELLS` | 9 | agent field width in the A.16 fallback | rest 13 (W 20, depth 2) → `Af 9 / Mf 4` (T54) | rest 12 (W 19, depth 2) → `Af 8` (T50), never 9; rest 6 (W 19, depth 5) → `Af 2` (T55) | R14 |
 
 C32 is a set-membership boundary, not a width. The fits side is "the list has
 at least one id outside the set"; the does-not-fit side is "every id is in the
@@ -2143,6 +2259,34 @@ One constant, one meaning, checked at the places the numbers collide:
 - No new width constant exists for R13: its `W` is the team panel's adopted
   width (C47) and its fields are derived from it with C56–C58. `MIN_ROW_CELLS`
   stays the floor owned by §1.4.
+- `SESSIONS_AGENT_SHARE_NUM`/`_DEN` (C63) are not `ROLE_NAME_SHARE_NUM`/`_DEN`
+  (C40): two fields, two shares. The values coincide because Product fixes the
+  rule ("name 40% rounded"), not because one constant serves both; neither is
+  read at the other's call site.
+- `SESSIONS_AGENT_MIN_CELLS` (6, C64) and `SESSIONS_MODEL_MIN_CELLS` (4, C65)
+  are not `ROLE_NAME_MIN_CELLS`/`ROLE_MODEL_MIN_CELLS` (C42, C43): same
+  values, different fields on a different line shape. The 6/6 and 4/4
+  coincidences are construction only, and none may be replaced by a bare
+  literal.
+- `SESSIONS_AGENT_GAP_CELLS` (1, C66) is not `ROLE_NAME_GAP_CELLS` (1): that
+  gap follows the team role's number field, this one separates a session
+  line's agent field from its model field. It is also not
+  `SESSIONS_MODEL_PREFIX_CELLS` (2, C57): the prefix sits before both fields,
+  the gap between them.
+- `SESSIONS_AGENT_REST_FIXED_CELLS` (3, C67) is not `ROLE_REST_FIXED_CELLS`
+  (4) or `INSTANCE_REST_FIXED_CELLS` (10): three line shapes, three split
+  budgets. It is the prefix plus the gap by definition, and the indent is
+  never part of it (the rest subtracts it).
+- `SESSIONS_AGENT_FALLBACK_CELLS` (9, C68) is not `ROLE_NAME_CELLS` (9): the
+  role's 9 caps a team row's fallback name; this 9 is the session fallback
+  agent field. Same value, two fields. Nor is the A.16 model field
+  `INSTANCE_MODEL_CELLS` (12): this line applies no text cap.
+- `SESSIONS_MODEL_PREFIX_CELLS` (2, C57) keeps R13's meaning in the agent
+  shape: it owns the `└ ` marker cells at the start of the entry's second
+  line, before whatever field follows (the model field alone, or the A.16
+  agent/gap/model group). It is the same field, not a second prefix, so R14
+  adds no prefix constant; `SESSIONS_AGENT_REST_FIXED_CELLS` (C67) is the
+  split's fixed part and never a prefix.
 
 A.11 fixture contract. Each of C37–C50 carries a fits and a does-not-fit
 fixture in its row, and every A.11 row string is pinned through `panel()` with
@@ -2231,6 +2375,18 @@ session do not). T38–T43 pin the tree order, the nearest-listed-
 ancestor walk, cycle breaking, the width arithmetic at W 19, the last-active
 choice and the section's visibility; T44–T45 pin project resolution and the
 archived rule.
+
+A.16 fixture contract. The Active Sessions `└` lines are pinned through
+`sessionsPanel()` (pure), exactly like A.15's lines: every quoted line is
+exactly `W` cells and every fixture states its `W`, its depth (indent) and
+whether the session carries an agent id. Boundary set: the share/floor edge
+`rest 13/14` (C63, C64: W 20 depth 2 binds, W 19 depth 1 clears), the
+fallback name edge `Af 9/8` (C68: rest 13/12), the depth-cap floor `rest 6`
+(W 19 depth 5: `Af 2 / Mf 4`), the model floor as a guard (C65), the single
+gap cell (C66), the agent-name field edge 13/14 (T57), a hostile very long
+agent name (T53), a missing agent id (T51, byte-identical to R13's line), an
+unknown model (T52), and a last-active entry (T56). No team row moves and no
+C1–C62 value moves.
 
 Fixtures for C1 that pin the section-stop rule (R7, §4, F5). Width 35;
 sections built from roles and instances as stated.- Stop rule (discriminating): role `A` with 7 instances (8 body lines), then
@@ -2998,6 +3154,65 @@ same `Sources` and `W` as `panel()`.
   `"Active Sessions 1"`. Fits side: `b` alone still renders the fallback
   entry, so the filter removes only archived sessions.
 
+### A.16 agent-name line scenarios (exact values)
+
+Every line is exactly `W` cells. `agent` is the session's `agent` id; the
+definition display name equals the id unless stated. Model labels are R8 short
+labels. The `└` line is the entry's second line; title lines are unchanged and
+not repeated.
+
+- **T46 — the line at W 35, depth 0.** Agent `coder`, model
+  `Go/Kimi K3.1 Pro`. `rest 32`, `A 13`, `M 19`:
+  `"└ coder         Go/Kimi K3.1 Pro   "` (2 + 13 + 1 + 19; 8 pad + 1 gap = 9
+  spaces after `coder`, 3 pad after the 16-cell label).
+- **T47 — depth 2 at W 35 (the indent is inside the rest).** Agent
+  `code-reviewer`, model `Go/Grok 4.7`. `indent 4`, `rest 28`, `A 11`, `M 17`:
+  `"    └ code-revie… Go/Grok 4.7      "` (4 + 2 + 11 + 1 + 17; the 13-cell
+  name clips to 10 + `…`, the 11-cell label fits with 6 pad).
+- **T48 — W 19, depth 0.** Agent `coder`, model `Go/Grok 4.7`. `rest 16`,
+  `A 6`, `M 10`: `"└ coder  Go/Grok 4…"` (2 + 6 + 1 + 10; the 11-cell label
+  splits to `Go/Grok 4…`). Model-field edge at the same width: the 10-cell
+  `Go/Kimi K3` fits whole (`"└ coder  Go/Kimi K3"`, 19 cells); the 11-cell
+  `Go/Kimi K3.` becomes `Go/Kimi K…` (`"└ coder  Go/Kimi K…"`, 19 cells).
+- **T49 — W 19, depth 1.** Agent `coder`, model `Go/Grok 4.7`. `indent 2`,
+  `rest 14`, `A 6`, `M 8`: `"  └ coder  Go/Grok…"` (2 + 2 + 6 + 1 + 8; the
+  first width where the share clears both floors).
+- **T50 — W 19, depth 2: the name floor binds.** Agent `code-reviewer`,
+  model `Go/Kimi K3.1 Pro`. `indent 4`, `rest 12`, share 5 < 6 → fallback
+  `Af 8`, `Mf 4`: `"    └ code-re… …/K…"` (4 + 2 + 8 + 1 + 4; the name clips to
+  7 + `…`, the model splits to `…/K…`).
+- **T51 — no agent id: R13's line byte for byte.** `agent` undefined, W 35,
+  depth 0, model `Go/Kimi K3.1 Pro`:
+  `"└ Go/Kimi K3.1 Pro                 "` (2 + 16 + 17). The empty string and a
+  non-string take the same branch.
+- **T52 — unknown model.** Agent `plan`, W 35, depth 0, no model ref:
+  `A 13`, `M 19`, label `unknown model`:
+  `"└ plan          unknown model      "` (2 + 13 + 1 + 19; 9 pad + 1 gap after
+  `plan`, 6 pad after the 13-cell label).
+- **T53 — hostile agent name.** Agent id
+  `explore-deep-review-qa-extraordinaire` (37 cells), W 35, depth 0, model
+  `Go/Grok 4.7`: `A 13` clips it to `explore-deep…`:
+  `"└ explore-deep… Go/Grok 4.7        "` (2 + 13 + 1 + 11 + 8).
+- **T54 — the fallback's 9-cell edge.** W 20, depth 2: `indent 4`, `rest 13`,
+  share 5 → fallback `Af 9`, `Mf 4`: `"    └ coder     …/G…"` (4 + 2 + 9 +
+  1 + 4 = 20; 4 pad + 1 gap after `coder`). This is `Af`'s maximum; at rest 12
+  (T50) it is 8.
+- **T55 — the depth cap at the width floor.** W 19, depth 5 (the cap):
+  `indent 10`, `rest 6`, share 2 → fallback `Af = min(9, 2) = 2`, `Mf 4`:
+  `"          └ c… …/G…"` (10 + 2 + 2 + 1 + 4 = 19; agent `coder` clips to
+  `c…`, model `Go/Grok 4.7` splits to `…/G…`). Depth 6 renders the same line:
+  `sessionIndent` caps at 5 levels (C58). Synthetic guard, like C58's.
+- **T56 — the last-active entry uses the same line.** No running session;
+  `build` is the last active, model `Go/Kimi K3.1 Pro`, W 35, depth 0:
+  `"└ build         Go/Kimi K3.1 Pro   "` (2 + 13 + 1 + 19), muted. The entry
+  state changes the colour, not the line.
+- **T57 — the agent field edge at W 35.** `A 13`: `code-reviewer` (13) fits
+  whole with exactly one gap space after it:
+  `"└ code-reviewer Go/Grok 4.7        "` (2 + 13 + 1 + 19);
+  `code-reviewers` (14) clips to `code-reviewe…` (12-cell prefix + `…`):
+  `"└ code-reviewe… Go/Grok 4.7        "` (2 + 13 + 1 + 19). A 12-cell field
+  would give `code-review…` (11-cell prefix + `…`) and fail.
+
 ## 7. Known gaps
 
 Where the current code, read-only, disagrees with this design. Each gap is a
@@ -3211,6 +3426,16 @@ traceability, not as a task.
   in it never discards the team view of the same pass (R11, C62). No new sync
   (§2): the project and location reads are cache reads. Fixtures C54–C62 and
   T38–T45 pin it.
+- **G27 (R14, A.16)** — The Active Sessions `└` line is model-only:
+  `entryFor` builds `indent + "└ " + padCells(fitModel(label, modelField),
+  modelField)` with `modelField = W − indent − SESSIONS_MODEL_PREFIX_CELLS`
+  (`src/lib/collect.ts:1336-1352`); there is no agent field, gap, share, floor
+  or fallback. Required: when `session.agent` is a non-empty string, render the
+  A.16 line with the live agent list's display name (else the id) and
+  C63–C68's split, floors and fallback; keep the no-agent line byte-identical
+  to R13's; add no source, sync or timer (the agent list is already read for
+  the entry colour). `SessionsEntry`'s shape is unchanged. Fixtures C63–C68
+  and T46–T57 pin it.
 - **G23 (R5, A.11) — closed in code; references refreshed.** The A.11 path is
   implemented: the probe is read inside the guarded memo (`src/tui.tsx:290-322`),
   `cellPx` is read with the C37 default (`resolveCellPx`,
@@ -4027,3 +4252,32 @@ F24 are listed with their source rather than as requests for an answer.
   and the no-sync paragraph), §3 (colour bullets), §4 (tree order), §5 (label
   sentence), §6 (intro, C54–C62, the one-constant-one-meaning bullets, the
   A.15 fixture contract, T38–T45), §7 (G26), and §8 (F42, now closed).
+- **A.16 agent-name amendment.** Human decision at the R14 level: the Active
+  Sessions `└` line shows the agent beside its model. After the indent and
+  `└ ` the width splits into an agent name field and a model field with one
+  gap cell, by the role row's share (2/5, half-up) and floors (6/4); the name
+  clips with `…`, the model by §1.3's split rule. A floor bind selects the
+  role fallback adapted to the line: the name takes 9 cells while the model
+  keeps 4, the name shrinking below 9 as the width does; a session with no
+  agent id keeps R13's line byte for byte. The agent text is R2's name rule
+  (the live display name, else the id). **New numbers:** C63–C68.
+  **Fixtures:** the A.16 fixture contract and T46–T57; the boundary set is
+  rest 13/14, `Af` 9/8, rest 6 at the depth cap, the `M 4` guard, the one gap
+  cell, the 13/14 agent-field edge, a hostile long name, a missing agent, an
+  unknown model, and a last-active entry. **Unchanged:** every C1–C62 value,
+  every A.15 line string, the title line, nesting, order, the 6-line cap,
+  colours, visibility, R8, and the team panel. **A.16 round-1 review fixes
+  (wording and fixture text only, no contract number moves):** T57 now quotes
+  the 13-cell clip `code-reviewe…` (12-cell prefix + `…`) with its 35-cell
+  line, and says a 12-cell field gives `code-review…`; the below-domain guard
+  bullet now states that the pseudocode keeps the gap with a zero-width agent
+  field and an `L − 1` model field, and that dropping the gap and using `L`
+  would need an explicit `Af === 0` branch; C57's field text now says the
+  2-cell prefix precedes whatever field or field group follows on the second
+  line (the model field alone, or the A.16 agent/gap/model group), with its
+  value and fixtures unchanged. **Moved:** the header
+  (R1–R14), the implementation split, §0 (Entry, new R14 terms), R13 (one
+  pointer paragraph), the new R14 section, §1.3 (A.16 budgets), §2
+  (agent-list row and one sentence), §3 (one colour sentence), §5 (one
+  sentence), §6 (intro, C63–C68, the one-constant bullets, the A.16 fixture
+  contract, T46–T57), §7 (G27), and this note.
