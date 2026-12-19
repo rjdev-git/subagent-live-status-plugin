@@ -91,7 +91,13 @@ export type SessionInfo = {
   model?: ModelRef
   title?: string
   outcome?: "succeeded" | "failed" | "interrupted"
-  time?: { created?: number; updated?: number; idle?: number }
+  /**
+   * R13 project filter: compared to `activeProjectID(sources)` (F42). The host
+   * always gives a session a project, so this is part of the structural
+   * contract, never an optional field.
+   */
+  projectID: string
+  time?: { created?: number; updated?: number; idle?: number; archived?: number }
 }
 
 export type SessionSource = {
@@ -109,6 +115,12 @@ export type Sources = {
   providers?: ProviderInfo[]
   /** A.8 snapshot. Absent means no members: `total = 0` and no rows. */
   members?: MemberSet
+  /** R13 (F42): the viewed session id, step 1 of `activeProjectID`. */
+  viewedSessionID?: string
+  /** R13 (F42): the current location directory, step 2 of `activeProjectID`. */
+  locationDirectory?: string
+  /** R13 (F42): the project list; `canonical` is matched against the location. */
+  projects?: Array<{ id: string; canonical: string }>
 }
 
 export type RunningSubagent = {
@@ -366,6 +378,33 @@ export const GRACE_MS = 30_000
 
 /** Period of the ticker that expires grace rows, in milliseconds. */
 export const GRACE_TICK_MS = 1_000
+
+/** R13 (C54): Active Sessions body cap; the title and overflow line are excluded. */
+export const SESSIONS_BODY_MAX_LINES = 6
+
+/** R13 (C55): lines per entry, one title line and one `└` model line. */
+export const SESSIONS_ENTRY_LINES = 2
+
+/** R13 (C56): cells added to both lines of an entry per nesting level. */
+export const SESSIONS_INDENT_CELLS = 2
+
+/** R13 (C57): the `└` glyph plus one space before an entry's model field. */
+export const SESSIONS_MODEL_PREFIX_CELLS = 2
+
+/** R13 (C58): nesting levels the indent counts; deeper entries share the cap. */
+export const SESSIONS_MAX_INDENT_LEVELS = 5
+
+/** R13 (C59): title text before the running count or the last-active suffix. */
+export const SESSIONS_TITLE_PREFIX = "Active Sessions"
+
+/** R13 (C60): fallback-state title suffix after C59, U+00B7. */
+export const SESSIONS_LAST_ACTIVE_SUFFIX = " · last active"
+
+/** R13 (C61): overflow text; `n` is folded sessions, never folded lines. */
+export const SESSIONS_MORE_TEXT = (n: number): string => `+${n} more`
+
+/** R11/R13 (C62): the section's own fallback line, never the team panel's. */
+export const SESSIONS_UNAVAILABLE_TEXT = "active sessions unavailable"
 
 /** Cell budget for the picker's model label. */
 export const PICKER_MODEL_CELLS = 96
@@ -1076,4 +1115,256 @@ export function filterRows(
   return rows.filter((row) =>
     matches(query, row.agent, row.model, row.title, elapsed(row.since, now), row.sessionID),
   )
+}
+
+/* ------------------------------------------------------------------ */
+/* R13 (A.15): Active Sessions section, pure view model.               */
+/* ------------------------------------------------------------------ */
+
+/** R13: one listed session's two rendered lines, plus its colour inputs. */
+export type SessionsEntry = {
+  titleLine: string
+  modelLine: string
+  state: "running" | "last"
+  /** Live agent-definition colour for a running entry; the TUI maps it. */
+  agentColor?: string
+}
+
+/** R13: the section's pure output; `more` counts folded sessions (C61). */
+export type SessionsView = {
+  title: string
+  entries: SessionsEntry[]
+  more: number
+}
+
+/** Strips trailing path separators so `D:\app\` and `D:\app` compare equal. */
+function stripTrailingSeparators(path: string): string {
+  return path.replace(/[\\/]+$/, "")
+}
+
+/** True when `directory` is `canonical` itself or a whole path-boundary prefix. */
+function pathContains(directory: string, canonical: string): boolean {
+  if (directory === canonical) return true
+  if (!directory.startsWith(canonical)) return false
+  const next = directory[canonical.length]
+  return next === "/" || next === "\\"
+}
+
+/**
+ * R13 (F42): the project the section scopes to. The viewed session's project
+ * wins; otherwise the current location directory matches a project canonical
+ * (exact match first, then the longest path-boundary prefix). `undefined`
+ * hides the section: it never widens to every session.
+ */
+export function activeProjectID(sources: Sources): string | undefined {
+  if (sources.viewedSessionID !== undefined) {
+    const viewed = sources.sessions.get(sources.viewedSessionID)
+    if (viewed) return viewed.projectID
+  }
+
+  const directory = sources.locationDirectory
+  if (directory === undefined) return undefined
+  const location = stripTrailingSeparators(directory)
+  const projects = sources.projects ?? []
+
+  const exact = projects.find(
+    (project) => stripTrailingSeparators(project.canonical) === location,
+  )
+  if (exact) return exact.id
+
+  let bestID: string | undefined
+  let bestLength = -1
+  for (const project of projects) {
+    const canonical = stripTrailingSeparators(project.canonical)
+    if (canonical.length === 0) continue
+    if (!pathContains(location, canonical)) continue
+    if (canonical.length > bestLength) {
+      bestLength = canonical.length
+      bestID = project.id
+    }
+  }
+  return bestID
+}
+
+/** R13 (C56, C58): the capped indent cells of one tree depth. */
+export function sessionIndent(depth: number): number {
+  if (Number.isNaN(depth) || depth <= 0) return 0
+  const levels = Math.min(Math.floor(depth), SESSIONS_MAX_INDENT_LEVELS)
+  return levels * SESSIONS_INDENT_CELLS
+}
+
+/** R13: a session's last-active rank; a `0` timestamp is a value, not missing. */
+function sessionRank(session: SessionInfo): number | undefined {
+  return session.time?.updated ?? session.time?.created
+}
+
+/** R13: siblings sort by creation ascending, missing last, ties on id. */
+function compareSessions(left: SessionInfo, right: SessionInfo): number {
+  const a = left.time?.created
+  const b = right.time?.created
+  if (a !== b) {
+    if (a === undefined) return 1
+    if (b === undefined) return -1
+    return a - b
+  }
+  return left.id.localeCompare(right.id)
+}
+
+/** R13: greatest rank wins, a missing rank sorts last, ties on id ascending. */
+function lastActive(sessions: SessionInfo[]): SessionInfo | undefined {
+  let best: SessionInfo | undefined
+  for (const session of sessions) {
+    if (!best) {
+      best = session
+      continue
+    }
+    const a = sessionRank(session)
+    const b = sessionRank(best)
+    if (a === undefined && b === undefined) {
+      if (session.id.localeCompare(best.id) < 0) best = session
+    } else if (a === undefined) {
+      continue
+    } else if (b === undefined || a > b || (a === b && session.id.localeCompare(best.id) < 0)) {
+      best = session
+    }
+  }
+  return best
+}
+
+/**
+ * R13 (A.15): the Active Sessions section as data, or `undefined` when hidden
+ * (no active project, or no project session). The universe is the host session
+ * list filtered to the active project and to unarchived sessions; while any
+ * runs the listed set is exactly the running sessions, else the single
+ * last-active one. Entries are two lines each (title, then `└` model), indented
+ * by their capped listed-ancestor depth, emitted in pre-order until the body
+ * cap; `more` counts folded sessions. Every line is exactly `W` cells.
+ */
+export function sessionsPanel(
+  sources: Sources,
+  width: number,
+  maxLines = SESSIONS_BODY_MAX_LINES,
+): SessionsView | undefined {
+  const projectID = activeProjectID(sources)
+  if (projectID === undefined) return undefined
+
+  // Project filter, then the archived exclusion: both run before the running
+  // set and the fallback, so a dropped session can never be listed (F42). A
+  // host list that is absent is an empty universe, never a throw (R11).
+  const all = (sources.sessions.list() ?? []).filter(
+    (session) =>
+      session.projectID === projectID && session.time?.archived === undefined,
+  )
+  if (all.length === 0) return undefined
+
+  const running = all.filter(
+    (session) => sources.sessions.status(session.id) === "running",
+  )
+  let fallback: boolean
+  let listed: SessionInfo[]
+  if (running.length > 0) {
+    fallback = false
+    listed = running
+  } else {
+    const last = lastActive(all)
+    if (!last) return undefined
+    fallback = true
+    listed = [last]
+  }
+  const listedIDs = new Set(listed.map((session) => session.id))
+
+  // Nesting: count listed ancestors while walking through unlisted ones. A
+  // revisit (a cycle, including a self-parent) makes the entry a root at 0.
+  const depthOf = new Map<string, number>()
+  const parentOf = new Map<string, string | undefined>()
+  for (const session of listed) {
+    const seen = new Set([session.id])
+    let depth = 0
+    let nearest: string | undefined
+    let parentID = session.parentID
+    let cyclic = false
+    while (parentID !== undefined) {
+      if (seen.has(parentID)) {
+        cyclic = true
+        break
+      }
+      seen.add(parentID)
+      if (listedIDs.has(parentID)) {
+        depth += 1
+        nearest ??= parentID
+      }
+      const parent = sources.sessions.get(parentID)
+      if (!parent) break
+      parentID = parent.parentID
+    }
+    if (cyclic) {
+      depth = 0
+      nearest = undefined
+    }
+    depthOf.set(session.id, depth)
+    parentOf.set(session.id, nearest)
+  }
+
+  const children = new Map<string, SessionInfo[]>()
+  const roots: SessionInfo[] = []
+  for (const session of listed) {
+    const parent = parentOf.get(session.id)
+    if (parent === undefined) {
+      roots.push(session)
+    } else {
+      const bucket = children.get(parent)
+      if (bucket) bucket.push(session)
+      else children.set(parent, [session])
+    }
+  }
+  roots.sort(compareSessions)
+  for (const bucket of children.values()) bucket.sort(compareSessions)
+
+  // Pre-order emission, once per session even under hostile duplicate data.
+  const order: SessionInfo[] = []
+  const emitted = new Set<string>()
+  const walk = (session: SessionInfo) => {
+    if (emitted.has(session.id)) return
+    emitted.add(session.id)
+    order.push(session)
+    for (const child of children.get(session.id) ?? []) walk(child)
+  }
+  for (const root of roots) walk(root)
+
+  const W = effectiveWidth(width)
+  const shortLabel = labeler(sources.models, sources.providers, true)
+  const entryFor = (session: SessionInfo): SessionsEntry => {
+    const indent = sessionIndent(depthOf.get(session.id) ?? 0)
+    const titleField = W - indent
+    const modelField = W - indent - SESSIONS_MODEL_PREFIX_CELLS
+    const ref = modelRef(session, sources)
+    const label = ref ? shortLabel(ref) : UNKNOWN_MODEL
+    const entry: SessionsEntry = {
+      titleLine: `${" ".repeat(indent)}${padCells(clip(cleanTitle(session.title ?? session.id), titleField), titleField)}`,
+      modelLine: `${" ".repeat(indent)}└ ${padCells(fitModel(label, modelField), modelField)}`,
+      state: fallback ? "last" : "running",
+    }
+    if (!fallback) {
+      const colour = sources.agents?.find((agent) => agent.id === session.agent)?.color
+      if (colour !== undefined) entry.agentColor = colour
+    }
+    return entry
+  }
+
+  const entries: SessionsEntry[] = []
+  let more = 0
+  // A hostile cap (NaN) falls back to C54 rather than emitting everything.
+  const cap = Number.isFinite(maxLines) ? maxLines : SESSIONS_BODY_MAX_LINES
+  for (let index = 0; index < order.length; index++) {
+    if ((entries.length + 1) * SESSIONS_ENTRY_LINES > cap) {
+      more = order.length - index
+      break
+    }
+    entries.push(entryFor(order[index]))
+  }
+
+  const titleText = fallback
+    ? `${SESSIONS_TITLE_PREFIX}${SESSIONS_LAST_ACTIVE_SUFFIX}`
+    : `${SESSIONS_TITLE_PREFIX} ${running.length}`
+  return { title: padCells(clip(titleText, W), W), entries, more }
 }

@@ -40,5 +40,5 @@ You implement the current design document with unit tests. Nothing else.
 
 A code-reviewer may reject your change with findings. Revise the code and
 tests to answer each finding; the design document is not yours to touch. If
-you disagree with a finding, argue it in your report — the arbitrating
-human, not you, has the final word after two rounds.
+you disagree with a finding, argue it in your report — after two rounds
+the main agent arbitrates (AGENTS.md), not you.

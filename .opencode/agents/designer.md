@@ -36,5 +36,5 @@ You design software for this repository, nothing else.
 A design-reviewer may reject your document with findings. Revise
 `docs/design.md` to answer each finding; you never edit
 `docs/Product.md`. If you disagree with a finding, argue it in your
-revision notes — the arbitrating human, not you, has the final word after
-two rounds.
+revision notes — after two rounds the
+main agent arbitrates (AGENTS.md), not you.
