@@ -5,7 +5,7 @@ subagent team — which roles exist, which are working, on which model, and how
 fast each instance is producing output. The panel covers every tab of the
 current OpenCode project (R14).
 
-Requirements R1-R15 are the contract. Numbers here are binding: any change to
+Requirements R1-R16 are the contract. Numbers here are binding: any change to
 one moves its design section and its boundary test fixtures in the same
 commit.
 
@@ -350,3 +350,34 @@ sessions sit under it, whichever kind of session they are.
 - Known limit: jobs started with `opencode run --standalone` use a private
   server a TUI never sees; every other launch shares the background service
   and is visible (checked on OpenCode 2.6.4).
+
+
+## R16 — Click a session row to open it (human decision A.18)
+
+Clicking a session in the team panel opens it in the window that was
+clicked, the same as choosing it with OpenCode's `/session` command or with
+Enter in the `/subagents` picker (R9).
+
+- Clickable: instance rows (R3), the session lines under an agent, for
+  every in-scope session of R15 — child or top-level, team role, built-in
+  or main agent, in any tab of the current project.
+- Grace-window rows (R4) are clickable too: a failed or interrupted session
+  opens while its row is still shown, so the failure can be read.
+- Not clickable: role rows (agent rows, team or temporary). Clicking one
+  does nothing.
+- Target window: the session opens in the window the click happened in. A
+  session running in another tab or window opens here as well; nothing
+  happens in that other tab.
+- Already viewed: clicking the row of the session already open does
+  nothing, with no toast.
+- Overflow line: clicking `+N more · /subagents` (R7) opens the
+  `/subagents` picker.
+- Compact mode: clicking `sub N` (R1) opens the `/subagents` picker.
+- Affordance: a clickable line (instance row, overflow line, `sub N`)
+  highlights while the mouse hovers over it. No new glyph or text is added,
+  and row shapes and layout arithmetic (R5) are unchanged.
+- Failure-free: R11 applies. If opening fails (for example the session was
+  deleted between render and click), the error surfaces as a host toast and
+  the panel stays drawn.
+- Out of scope: keyboard focus or keyboard navigation inside the sidebar
+  panel, and opening a session in a new tab or window.
