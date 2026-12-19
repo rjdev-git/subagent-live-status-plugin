@@ -40,7 +40,17 @@ import {
   ROLE_NUMBER_CELLS,
   ROLE_NUMBER_DIGITS,
   ROLE_REST_FIXED_CELLS,
+  SESSIONS_BODY_MAX_LINES,
+  SESSIONS_ENTRY_LINES,
+  SESSIONS_INDENT_CELLS,
+  SESSIONS_LAST_ACTIVE_SUFFIX,
+  SESSIONS_MAX_INDENT_LEVELS,
+  SESSIONS_MODEL_PREFIX_CELLS,
+  SESSIONS_MORE_TEXT,
+  SESSIONS_TITLE_PREFIX,
+  SESSIONS_UNAVAILABLE_TEXT,
   UNKNOWN_MODEL,
+  activeProjectID,
   barFill,
   barTone,
   cellWidth,
@@ -65,6 +75,8 @@ import {
   rowWidth,
   runtimeCellPx,
   selectCells,
+  sessionIndent,
+  sessionsPanel,
   speedTps,
   type AgentInfo,
   type MemberSet,
@@ -98,14 +110,27 @@ function assistant(
   }
 }
 
+/**
+ * A session fixture. `projectID` is part of the host contract (R13), so
+ * `fakeSessions` fills it for fixtures that do not scope a project.
+ */
+type TestSession = Omit<SessionInfo, "projectID"> & { projectID?: string }
+
+/** Default project of the fixtures; R13 tests override it with `p1Session`. */
+const FIXTURE_PROJECT_ID = "p1"
+
 function fakeSessions(
-  sessions: SessionInfo[],
+  sessions: TestSession[],
   running: string[] = [],
   messages: Record<string, ReadonlyArray<TestMessage>> = {},
 ): SessionSource {
-  const byID = new Map(sessions.map((session) => [session.id, session]))
+  const list: SessionInfo[] = sessions.map((session) => ({
+    ...session,
+    projectID: session.projectID ?? FIXTURE_PROJECT_ID,
+  }))
+  const byID = new Map(list.map((session) => [session.id, session]))
   return {
-    list: () => sessions,
+    list: () => list,
     get: (id) => byID.get(id),
     root: (id) => {
       let current = byID.get(id)
@@ -139,7 +164,15 @@ function child(
   created: number,
   extra: Partial<SessionInfo> = {},
 ): SessionInfo {
-  return { id, parentID: "root", agent: agentID, title: id, time: { created }, ...extra }
+  return {
+    id,
+    parentID: "root",
+    agent: agentID,
+    title: id,
+    projectID: FIXTURE_PROJECT_ID,
+    time: { created },
+    ...extra,
+  }
 }
 
 /** Sources whose family root is `root`, so `panel(..., "root")` is in scope. */
@@ -243,8 +276,8 @@ test("resolveModel walks to the nearest ancestor with a model", () => {
 
 test("resolveModel survives a parent cycle", () => {
   const sessions: SessionInfo[] = [
-    { id: "a", parentID: "b" },
-    { id: "b", parentID: "a" },
+    { id: "a", parentID: "b", projectID: FIXTURE_PROJECT_ID },
+    { id: "b", parentID: "a", projectID: FIXTURE_PROJECT_ID },
   ]
   const sources: Sources = { sessions: fakeSessions(sessions) }
   assert.equal(resolveModel(sessions[0], sources), "unknown model")
@@ -3355,6 +3388,590 @@ test("T25 rung 2 versus rung 3, and which rung reads the option (C52, C46, C37)"
   assert.deepEqual(
     rowWidth(50, CELL_PX, probe, { resolutionWidth: 1600, rendererColumns: 0 }),
     { W: 45, dynamic: true, rung: 3 },
+  )
+})
+
+/* ------------------------------------------------------------------ */
+/* A.15 Active Sessions: C54-C62 and scenarios T38-T45, exact values.  */
+/* ------------------------------------------------------------------ */
+
+/** A session of project `p1` unless the fixture overrides it (R13 filter). */
+function p1Session(id: string, extra: Partial<SessionInfo> = {}): SessionInfo {
+  return { id, projectID: "p1", ...extra }
+}
+
+/** R13 sources; the viewed session defaults to the first one, so `p1` resolves. */
+function sessionsSources(
+  sessions: SessionInfo[],
+  running: string[] = [],
+  extra: Partial<Sources> = {},
+): Sources {
+  return {
+    sessions: fakeSessions(sessions, running),
+    models: GO_MODELS,
+    providers: GO_PROVIDERS,
+    viewedSessionID: sessions[0]?.id,
+    ...extra,
+  }
+}
+
+/** R13 lines are exactly `W` cells: the padding the TUI applies after the clip. */
+function padLine(text: string, width: number): string {
+  return text + " ".repeat(Math.max(0, width - cellWidth(text)))
+}
+
+test("T38 running tree is pre-order with whole-entry folding (C54, C55)", () => {
+  const sessions = [
+    p1Session("R", { title: "Root", model: KIMI, time: { created: 10 } }),
+    p1Session("B", { parentID: "R", title: "Beta", model: GROK, time: { created: 20 } }),
+    p1Session("A", { parentID: "R", title: "Alpha", model: GROK, time: { created: 30 } }),
+    p1Session("G", { parentID: "A", title: "Gamma", time: { created: 40 } }),
+  ]
+  const view = sessionsPanel(sessionsSources(sessions, ["R", "B", "A", "G"]), 35)!
+  assert.equal(view.title, "Active Sessions 4" + " ".repeat(18))
+  assert.equal(view.entries.length, 3)
+  assert.equal(view.more, 1)
+  assert.deepEqual(
+    view.entries.map((entry) => entry.state),
+    ["running", "running", "running"],
+  )
+  assert.equal(view.entries[0].titleLine, "Root" + " ".repeat(31))
+  assert.equal(view.entries[0].modelLine, "└ Go/Kimi K3.1 Pro" + " ".repeat(17))
+  // Sibling order is time.created ascending: B before A, not the host list order.
+  assert.equal(view.entries[1].titleLine, "  Beta" + " ".repeat(29))
+  assert.equal(view.entries[1].modelLine, "  └ Go/Grok 4.7" + " ".repeat(20))
+  assert.equal(view.entries[2].titleLine, "  Alpha" + " ".repeat(28))
+  assert.equal(view.entries[2].modelLine, "  └ Go/Grok 4.7" + " ".repeat(20))
+  for (const entry of view.entries) {
+    assert.equal(cellWidth(entry.titleLine), 35)
+    assert.equal(cellWidth(entry.modelLine), 35)
+  }
+})
+
+test("C54 the body cap is 6 lines: 3 entries fit, the 4th folds", () => {
+  assert.equal(SESSIONS_BODY_MAX_LINES, 6)
+  const roots = [10, 20, 30].map((created, index) =>
+    p1Session(`s${index}`, { title: `S${index}`, time: { created } }),
+  )
+  const running = roots.map((session) => session.id)
+
+  const fits = sessionsPanel(sessionsSources(roots, running), 35)!
+  assert.equal(fits.entries.length, 3)
+  assert.equal(fits.entries.length * SESSIONS_ENTRY_LINES, SESSIONS_BODY_MAX_LINES)
+  assert.equal(fits.more, 0)
+  assert.equal(fits.title, "Active Sessions 3" + " ".repeat(18))
+
+  const fourth = p1Session("s3", { title: "S3", time: { created: 40 } })
+  const over = sessionsPanel(sessionsSources([...roots, fourth], [...running, "s3"]), 35)!
+  assert.equal(over.entries.length, 3)
+  assert.equal(over.more, 1)
+  assert.equal(over.title, "Active Sessions 4" + " ".repeat(18))
+  assert.equal(
+    over.entries.some((entry) => entry.titleLine.trimStart().startsWith("S3")),
+    false,
+  )
+})
+
+test("C55 an entry is emitted whole or not at all, even at an odd cap", () => {
+  const roots = [10, 20, 30, 40].map((created, index) =>
+    p1Session(`s${index}`, { title: `S${index}`, time: { created } }),
+  )
+  const sources = sessionsSources(roots, roots.map((session) => session.id))
+
+  const view = sessionsPanel(sources, 35)!
+  assert.equal(view.entries.length, 3)
+  for (const entry of view.entries) {
+    assert.equal(entry.titleLine.startsWith("└ "), false)
+    assert.equal(entry.modelLine.startsWith("└ "), true)
+    assert.equal(cellWidth(entry.titleLine), 35)
+    assert.equal(cellWidth(entry.modelLine), 35)
+  }
+  assert.equal(view.more, 1)
+
+  // An odd cap keeps whole entries only: 2 entries (4 lines) under a cap of 5.
+  const odd = sessionsPanel(sources, 35, 5)!
+  assert.equal(odd.entries.length, 2)
+  assert.equal(odd.entries.length * SESSIONS_ENTRY_LINES, 4)
+  assert.equal(odd.more, 2)
+
+  // A hostile cap (NaN) falls back to C54's default instead of emitting all.
+  assert.equal(sessionsPanel(sources, 35, Number.NaN)!.entries.length, 3)
+})
+
+test("C56 both entry lines indent 2 cells per nesting level", () => {
+  assert.equal(SESSIONS_INDENT_CELLS, 2)
+  const chain = [
+    p1Session("root", { title: "Inspect modules", model: GROK, time: { created: 10 } }),
+    p1Session("one", { parentID: "root", title: "Inspect modules", model: GROK, time: { created: 20 } }),
+    p1Session("two", { parentID: "one", title: "Inspect modules", model: GROK, time: { created: 30 } }),
+  ]
+  const view = sessionsPanel(sessionsSources(chain, ["root", "one", "two"]), 35)!
+
+  assert.equal(view.entries[1].titleLine, "  Inspect modules" + " ".repeat(18))
+  assert.equal(view.entries[1].modelLine, "  └ Go/Grok 4.7" + " ".repeat(20))
+  assert.equal(view.entries[2].titleLine, "    Inspect modules" + " ".repeat(16))
+  assert.equal(view.entries[2].modelLine, "    └ Go/Grok 4.7" + " ".repeat(18))
+  // A 1-cell-per-level rule would render depth 2 with 2 spaces, not 4.
+  assert.notEqual(view.entries[2].titleLine, "  Inspect modules" + " ".repeat(18))
+})
+
+test("C57 the model line is the └ glyph plus one space before its field", () => {
+  assert.equal(SESSIONS_MODEL_PREFIX_CELLS, 2)
+  assert.equal(cellWidth("└ "), SESSIONS_MODEL_PREFIX_CELLS)
+
+  const root = p1Session("s", { title: "Root", model: GROK, time: { created: 10 } })
+  assert.equal(
+    sessionsPanel(sessionsSources([root], ["s"]), 35)!.entries[0].modelLine,
+    "└ Go/Grok 4.7" + " ".repeat(22),
+  )
+
+  // W 19 at depth 5: indent 10 leaves a 7-cell model field (C58 guard case).
+  const chain = Array.from({ length: 6 }, (_, index) =>
+    p1Session(`d${index}`, {
+      parentID: index === 0 ? undefined : `d${index - 1}`,
+      title: `D${index}`,
+      model: GROK,
+      time: { created: 10 + index },
+    }),
+  )
+  const deep = sessionsPanel(
+    sessionsSources(chain, chain.map((session) => session.id)),
+    19,
+    12,
+  )!
+  assert.equal(deep.entries.length, 6)
+  assert.equal(deep.entries[5].modelLine, "          └ Go/Gro…")
+  // A 1-cell prefix would start the label one cell earlier.
+  assert.notEqual(deep.entries[5].modelLine, "          └Go/Grok…")
+})
+
+test("C58 the depth cap is 5 levels, a synthetic guard", () => {
+  assert.equal(SESSIONS_MAX_INDENT_LEVELS, 5)
+  assert.equal(sessionIndent(0), 0)
+  assert.equal(sessionIndent(1), 2)
+  assert.equal(sessionIndent(5), 10)
+  assert.equal(sessionIndent(6), 10)
+  assert.equal(sessionIndent(Number.POSITIVE_INFINITY), 10)
+  assert.equal(sessionIndent(Number.NaN), 0)
+  assert.equal(sessionIndent(-3), 0)
+
+  // Guard fixture: the 6-line body emits at most 3 entries, depth at most 2.
+  const chain = Array.from({ length: 6 }, (_, index) =>
+    p1Session(`g${index}`, {
+      parentID: index === 0 ? undefined : `g${index - 1}`,
+      title: "Deep",
+      time: { created: 10 + index },
+    }),
+  )
+  const view = sessionsPanel(sessionsSources(chain, chain.map((session) => session.id)), 19)!
+  assert.equal(view.entries.length, 3)
+  assert.equal(view.entries[2].titleLine.startsWith("    "), true)
+  assert.equal(view.entries[2].titleLine.startsWith("      "), false)
+})
+
+test("C59 the title prefix and the running count", () => {
+  assert.equal(SESSIONS_TITLE_PREFIX, "Active Sessions")
+  const one = p1Session("s", { time: { created: 10 } })
+  assert.equal(
+    sessionsPanel(sessionsSources([one], ["s"]), 35)!.title,
+    "Active Sessions 1" + " ".repeat(18),
+  )
+
+  const twelve = Array.from({ length: 12 }, (_, index) =>
+    p1Session(`s${index}`, { time: { created: index } }),
+  )
+  const view = sessionsPanel(sessionsSources(twelve, twelve.map((session) => session.id)), 35)!
+  assert.equal(view.title, "Active Sessions 12" + " ".repeat(17))
+  assert.equal(view.entries.length, 3)
+  assert.equal(view.more, 9)
+
+  // W 19: 999 cells exactly, 1000 clips.
+  const many = (count: number) => {
+    const list = Array.from({ length: count }, (_, index) =>
+      p1Session(`s${index}`, { time: { created: index } }),
+    )
+    return sessionsPanel(sessionsSources(list, list.map((session) => session.id)), 19)!
+  }
+  assert.equal(many(999).title, "Active Sessions 999")
+  assert.equal(cellWidth(many(999).title), 19)
+  assert.equal(many(1000).title, "Active Sessions 10…")
+  assert.equal(cellWidth(many(1000).title), 19)
+})
+
+test("C60 the last-active suffix and its clip", () => {
+  assert.equal(SESSIONS_LAST_ACTIVE_SUFFIX, " · last active")
+  assert.equal(cellWidth(SESSIONS_LAST_ACTIVE_SUFFIX), 14)
+  const idle = p1Session("s", { title: "Mine", model: KIMI, time: { updated: 100 } })
+  const titleAt = (width: number) => sessionsPanel(sessionsSources([idle]), width)!.title
+
+  assert.equal(titleAt(35), "Active Sessions · last active" + " ".repeat(6))
+  assert.equal(titleAt(29), "Active Sessions · last active")
+  assert.equal(titleAt(28), "Active Sessions · last acti…")
+  assert.equal(titleAt(19), "Active Sessions · …")
+  // No running state ever renders a zero count.
+  assert.notEqual(titleAt(35), "Active Sessions 0" + " ".repeat(18))
+})
+
+test("C61 the overflow text counts folded sessions, not lines", () => {
+  const roots = [10, 20, 30, 40].map((created, index) =>
+    p1Session(`s${index}`, { time: { created } }),
+  )
+  const view = sessionsPanel(sessionsSources(roots, roots.map((session) => session.id)), 35)!
+  assert.equal(view.more, 1)
+  assert.equal(SESSIONS_MORE_TEXT(view.more), "+1 more")
+  assert.equal(padLine(SESSIONS_MORE_TEXT(view.more), 35), "+1 more" + " ".repeat(28))
+  assert.equal(padLine(SESSIONS_MORE_TEXT(1), 19), "+1 more" + " ".repeat(12))
+  // Two folded lines are still one folded session, and the team line is another field.
+  assert.notEqual(SESSIONS_MORE_TEXT(view.more), "+2 more")
+  assert.notEqual(SESSIONS_MORE_TEXT(view.more), "+1 more · /subagents")
+})
+
+test("C62 the section fallback text is its own field", () => {
+  assert.equal(SESSIONS_UNAVAILABLE_TEXT, "active sessions unavailable")
+  assert.equal(cellWidth(SESSIONS_UNAVAILABLE_TEXT), 27)
+  assert.equal(
+    padLine(SESSIONS_UNAVAILABLE_TEXT, 35),
+    "active sessions unavailable" + " ".repeat(8),
+  )
+  assert.equal(clip(SESSIONS_UNAVAILABLE_TEXT, 19), "active sessions un…")
+  assert.notEqual(SESSIONS_UNAVAILABLE_TEXT, "subagent status unavailable")
+})
+
+test("T39 nesting counts only listed ancestors", () => {
+  const sessions = [
+    p1Session("R", { title: "Root", time: { created: 10 } }),
+    p1Session("A", { parentID: "R", title: "Idle parent", time: { created: 20 } }),
+    p1Session("G", { parentID: "A", title: "Gamma", time: { created: 40 } }),
+  ]
+  const view = sessionsPanel(sessionsSources(sessions, ["R", "G"]), 35)!
+
+  assert.equal(view.entries[0].titleLine, "Root" + " ".repeat(31))
+  assert.equal(view.entries[1].titleLine, "  Gamma" + " ".repeat(28))
+  // Counting the unlisted A as a level would give a 4-space indent.
+  assert.notEqual(view.entries[1].titleLine, "    Gamma" + " ".repeat(24))
+  // The model line still resolves R8 through the unlisted ancestor.
+  assert.equal(view.entries[1].modelLine.startsWith("  └ "), true)
+})
+
+test("T40 a parent cycle makes every member a root, emitted once", () => {
+  const sessions = [
+    p1Session("a", { parentID: "b", title: "Alpha", time: { created: 20 } }),
+    p1Session("b", { parentID: "a", title: "Beta", time: { created: 10 } }),
+  ]
+  const view = sessionsPanel(sessionsSources(sessions, ["a", "b"]), 35)!
+
+  assert.equal(view.title, "Active Sessions 2" + " ".repeat(18))
+  assert.equal(view.entries.length, 2)
+  // Roots sort by creation: b (10) before a (20); both start at the left.
+  assert.equal(view.entries[0].titleLine, "Beta" + " ".repeat(31))
+  assert.equal(view.entries[1].titleLine, "Alpha" + " ".repeat(30))
+  assert.equal(view.entries[0].modelLine.startsWith("└ "), true)
+  assert.equal(view.entries[1].modelLine.startsWith("└ "), true)
+
+  // A self-parent is a cycle too: one root, emitted once.
+  const self = p1Session("self", { parentID: "self", title: "Self" })
+  const selfView = sessionsPanel(sessionsSources([self], ["self"]), 35)!
+  assert.equal(selfView.entries.length, 1)
+  assert.equal(selfView.entries[0].titleLine, "Self" + " ".repeat(31))
+})
+
+test("T41 width arithmetic at the 19-cell floor", () => {
+  const sessions = [
+    p1Session("R", { title: "Root", model: GROK, time: { created: 10 } }),
+    p1Session("C1", { parentID: "R", title: "Child", model: GROK, time: { created: 20 } }),
+    p1Session("C2", { parentID: "C1", title: "Grand", model: GROK, time: { created: 30 } }),
+  ]
+  const view = sessionsPanel(sessionsSources(sessions, ["R", "C1", "C2"]), 19)!
+
+  assert.equal(view.title, "Active Sessions 3" + " ".repeat(2))
+  assert.deepEqual(
+    view.entries.map((entry) => entry.titleLine),
+    ["Root" + " ".repeat(15), "  Child" + " ".repeat(12), "    Grand" + " ".repeat(10)],
+  )
+  assert.deepEqual(
+    view.entries.map((entry) => entry.modelLine),
+    [
+      "└ Go/Grok 4.7" + " ".repeat(6),
+      "  └ Go/Grok 4.7" + " ".repeat(4),
+      "    └ Go/Grok 4.7" + " ".repeat(2),
+    ],
+  )
+  for (const entry of view.entries) {
+    assert.equal(cellWidth(entry.titleLine), 19)
+    assert.equal(cellWidth(entry.modelLine), 19)
+  }
+})
+
+test("T42 the last-active fallback ranks updated, then created, then id", () => {
+  const s1 = p1Session("s1", { title: "S1", model: KIMI, time: { updated: 100 } })
+  const s2 = p1Session("s2", { title: "S2", model: KIMI, time: { updated: 200 } })
+  const s3 = p1Session("s3", { title: "S3", model: KIMI, time: { created: 300 } })
+  const a = p1Session("a", { title: "A", model: KIMI, time: { updated: 300 } })
+  const z = p1Session("z", { title: "Z", model: KIMI, time: { updated: 300 } })
+
+  const view = sessionsPanel(sessionsSources([s1, s2, s3, a, z]), 35)!
+  assert.equal(view.title, "Active Sessions · last active" + " ".repeat(6))
+  assert.equal(view.entries.length, 1)
+  assert.equal(view.entries[0].state, "last")
+  assert.equal(view.entries[0].titleLine, "A" + " ".repeat(34))
+  assert.equal(view.entries[0].modelLine, "└ Go/Kimi K3.1 Pro" + " ".repeat(17))
+  assert.equal(view.more, 0)
+
+  // created is the fallback rank when updated is missing.
+  assert.equal(
+    sessionsPanel(sessionsSources([s3]), 35)!.entries[0].titleLine,
+    "S3" + " ".repeat(33),
+  )
+  // Every timestamp missing: the smallest id wins.
+  const timeless = [p1Session("b", { title: "B" }), p1Session("a", { title: "A" })]
+  assert.equal(
+    sessionsPanel(sessionsSources(timeless), 35)!.entries[0].titleLine,
+    "A" + " ".repeat(34),
+  )
+  // 0 is a value, not a missing timestamp: it beats no timestamp at all.
+  const zero = [p1Session("missing"), p1Session("zero", { time: { updated: 0 } })]
+  assert.equal(
+    sessionsPanel(sessionsSources(zero), 35)!.entries[0].titleLine.startsWith("zero"),
+    true,
+  )
+  // An empty list hides the section.
+  assert.equal(sessionsPanel(sessionsSources([]), 35), undefined)
+})
+
+test("T43 visibility is independent of the team panel and uses the adopted width", () => {
+  const run = p1Session("s", { title: "Run", model: GROK, time: { created: 10 } })
+  const sources = sessionsSources([run], ["s"], {
+    members: { mode: "charter", roles: [] },
+  })
+
+  // The team panel renders nothing at total 0 ...
+  const team = panel(sources, undefined, 35)
+  assert.equal(team.total, 0)
+  assert.deepEqual(team.rows, [])
+
+  // ... while the Active Sessions section still renders.
+  const section = sessionsPanel(sources, 35)!
+  assert.equal(section.title, "Active Sessions 1" + " ".repeat(18))
+  assert.equal(section.entries[0].titleLine, "Run" + " ".repeat(32))
+
+  // prompt.footer has no probe: W is the configured width raised to 19, and
+  // the lines are the fallback-path lines at that W.
+  const at19 = sessionsPanel(sources, 19)!
+  assert.equal(at19.title, "Active Sessions 1" + " ".repeat(2))
+  assert.equal(cellWidth(at19.title), 19)
+  assert.deepEqual(sessionsPanel(sources, 12), at19)
+  // `sessions: false` and compact gating are TUI render state (no pure input),
+  // so they are implemented in src/tui.tsx and checked there, not here.
+})
+
+test("T44 project filter: another project's session never shows (F42)", () => {
+  const x = p1Session("x", { projectID: "p2", title: "Other", model: GROK, time: { created: 10 } })
+  const y = p1Session("y", { title: "Mine", model: KIMI, time: { updated: 100 } })
+
+  const view = sessionsPanel(
+    sessionsSources([x, y], ["x"], { viewedSessionID: "y" }),
+    35,
+  )!
+  assert.equal(view.title, "Active Sessions · last active" + " ".repeat(6))
+  assert.equal(view.entries.length, 1)
+  assert.equal(view.entries[0].titleLine, "Mine" + " ".repeat(31))
+  assert.equal(view.entries[0].modelLine, "└ Go/Kimi K3.1 Pro" + " ".repeat(17))
+  assert.equal(view.entries[0].state, "last")
+  // Without the filter x would be running and the title would be the running one.
+  assert.notEqual(view.title, "Active Sessions 1" + " ".repeat(18))
+
+  const z = p1Session("z", { title: "Zed", model: KIMI, time: { created: 20 } })
+  const running = sessionsPanel(
+    sessionsSources([x, z, y], ["x", "z"], { viewedSessionID: "y" }),
+    35,
+  )!
+  assert.equal(running.title, "Active Sessions 1" + " ".repeat(18))
+  assert.equal(running.entries.length, 1)
+  assert.equal(running.entries[0].titleLine, "Zed" + " ".repeat(32))
+  assert.equal(
+    running.entries.some((entry) => entry.titleLine.startsWith("Other")),
+    false,
+  )
+})
+
+test("T44 activeProjectID resolution order (F42)", () => {
+  const projects = [
+    { id: "p1", canonical: "D:\\work\\app" },
+    { id: "p2", canonical: "D:\\work\\other" },
+  ]
+  const resolveID = (extra: Partial<Sources>) =>
+    activeProjectID({ sessions: fakeSessions([]), ...extra })
+
+  // No viewed session: the location directory against the canonicals.
+  assert.equal(resolveID({ locationDirectory: "D:\\work\\app\\packages\\ui", projects }), "p1")
+  assert.equal(resolveID({ locationDirectory: "D:\\work\\other", projects }), "p2")
+  assert.equal(resolveID({ locationDirectory: "D:\\elsewhere", projects }), undefined)
+  // Path boundary: `application` is not inside `app`.
+  assert.equal(resolveID({ locationDirectory: "D:\\work\\application", projects }), undefined)
+  // Trailing separators are stripped before comparing.
+  assert.equal(resolveID({ locationDirectory: "D:\\work\\other\\", projects }), "p2")
+  // Longest prefix wins over a shorter one.
+  const nested = [
+    { id: "p3", canonical: "D:\\work" },
+    { id: "p1", canonical: "D:\\work\\app" },
+  ]
+  assert.equal(
+    resolveID({ locationDirectory: "D:\\work\\app\\packages\\ui", projects: nested }),
+    "p1",
+  )
+  // No project list loaded yet: undefined for that pass.
+  assert.equal(resolveID({ locationDirectory: "D:\\work\\app" }), undefined)
+
+  const sessions = [
+    { id: "viewed", projectID: "p1" },
+    { id: "other", projectID: "p2" },
+  ]
+  // A viewed session wins over a location that maps elsewhere.
+  assert.equal(
+    activeProjectID({
+      sessions: fakeSessions(sessions),
+      viewedSessionID: "viewed",
+      locationDirectory: "D:\\work\\other",
+      projects,
+    }),
+    "p1",
+  )
+  // A stale viewed id falls through to the location instead of hiding.
+  assert.equal(
+    activeProjectID({
+      sessions: fakeSessions(sessions),
+      viewedSessionID: "gone",
+      locationDirectory: "D:\\work\\other",
+      projects,
+    }),
+    "p2",
+  )
+  // An unresolved project id hides the section even while a session runs.
+  const x = p1Session("x", { projectID: "p2" })
+  assert.equal(
+    sessionsPanel(
+      { sessions: fakeSessions([x], ["x"]), locationDirectory: "D:\\elsewhere", projects },
+      35,
+    ),
+    undefined,
+  )
+})
+
+test("T45 archived sessions are excluded even at timestamp 0", () => {
+  const archived = p1Session("a", {
+    title: "Old",
+    model: GROK,
+    time: { updated: 200, archived: 0 },
+  })
+  const live = p1Session("b", { title: "Live", model: KIMI, time: { updated: 100 } })
+
+  const view = sessionsPanel(
+    sessionsSources([archived, live], [], { viewedSessionID: "b" }),
+    35,
+  )!
+  assert.equal(view.title, "Active Sessions · last active" + " ".repeat(6))
+  assert.equal(view.entries[0].titleLine, "Live" + " ".repeat(31))
+  assert.equal(view.entries[0].modelLine, "└ Go/Kimi K3.1 Pro" + " ".repeat(17))
+  // A truthiness check would keep `a` (archived 0) and pick it as last active.
+  assert.equal(view.entries[0].titleLine.startsWith("Old"), false)
+
+  // With only the archived session the section is hidden, never a fallback entry.
+  assert.equal(
+    sessionsPanel(sessionsSources([archived], [], { viewedSessionID: "a" }), 35),
+    undefined,
+  )
+
+  // A running archived session is dropped too: the title stays the fallback one.
+  const runningArchived = sessionsPanel(
+    sessionsSources([archived, live], ["a"], { viewedSessionID: "b" }),
+    35,
+  )!
+  assert.equal(runningArchived.title, "Active Sessions · last active" + " ".repeat(6))
+
+  // Fits side: the live session alone still renders the fallback entry.
+  const alone = sessionsPanel(sessionsSources([live], [], { viewedSessionID: "b" }), 35)!
+  assert.equal(alone.entries[0].titleLine, "Live" + " ".repeat(31))
+})
+
+test("R13 entry colour data: running entries carry the live definition colour", () => {
+  const general = agent("general", "general", { color: "#00ff00" })
+  const run = p1Session("s", { agent: "general", title: "Run", time: { created: 10 } })
+
+  assert.equal(
+    sessionsPanel(sessionsSources([run], ["s"], { agents: [general] }), 35)!
+      .entries[0].agentColor,
+    "#00ff00",
+  )
+  // A missing definition leaves the field absent: the TUI falls back to success.
+  assert.equal(
+    sessionsPanel(sessionsSources([run], ["s"], { agents: [] }), 35)!
+      .entries[0].agentColor,
+    undefined,
+  )
+  // The fallback entry is muted by state, so it carries no agent colour.
+  const idle = p1Session("i", { agent: "general", time: { updated: 1 } })
+  assert.equal(
+    sessionsPanel(sessionsSources([idle], [], { agents: [general] }), 35)!
+      .entries[0].agentColor,
+    undefined,
+  )
+})
+
+test("R13 the model line is R8's short label, or the unknown fallback", () => {
+  const general = agent("general", "general", { model: KIMI })
+  const viaAgent = p1Session("s", { agent: "general", time: { created: 10 } })
+  assert.equal(
+    sessionsPanel(sessionsSources([viaAgent], ["s"], { agents: [general] }), 35)!
+      .entries[0].modelLine,
+    "└ Go/Kimi K3.1 Pro" + " ".repeat(17),
+  )
+
+  const unknown = p1Session("u", { time: { created: 1 } })
+  assert.equal(
+    sessionsPanel(sessionsSources([unknown], ["u"]), 35)!.entries[0].modelLine,
+    "└ unknown model" + " ".repeat(20),
+  )
+})
+
+test("R13 hostile data: long titles clip, whitespace cleans, missing parents stop", () => {
+  const long = p1Session("s", { title: "x".repeat(200), time: { created: 10 } })
+  const view = sessionsPanel(sessionsSources([long], ["s"]), 19)!
+  assert.equal(view.entries[0].titleLine, "x".repeat(18) + "…")
+  assert.equal(cellWidth(view.entries[0].titleLine), 19)
+
+  const messy = p1Session("m", { title: "  a \n b  ", time: { created: 10 } })
+  assert.equal(
+    sessionsPanel(sessionsSources([messy], ["m"]), 35)!.entries[0].titleLine,
+    "a b" + " ".repeat(32),
+  )
+
+  const orphan = p1Session("o", { parentID: "missing", title: "Orphan", time: { created: 10 } })
+  assert.equal(
+    sessionsPanel(sessionsSources([orphan], ["o"]), 35)!.entries[0].titleLine,
+    "Orphan" + " ".repeat(29),
+  )
+})
+
+test("R13 hostile data: an unavailable session list hides the section, never throws", () => {
+  // R11/R13: a missing list is an empty universe, not a `.filter` throw.
+  const broken: SessionSource = {
+    ...fakeSessions([p1Session("v")]),
+    list: () => undefined as unknown as SessionInfo[],
+  }
+
+  // Project id from the viewed session (step 1 of activeProjectID).
+  assert.equal(sessionsPanel({ sessions: broken, viewedSessionID: "v" }, 35), undefined)
+  // Project id from the location match (step 2), no viewed session.
+  assert.equal(
+    sessionsPanel(
+      {
+        sessions: broken,
+        locationDirectory: "D:\\work\\app",
+        projects: [{ id: "p1", canonical: "D:\\work\\app" }],
+      },
+      35,
+    ),
+    undefined,
   )
 })
 

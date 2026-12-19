@@ -236,9 +236,12 @@ panel building must not leave the sidebar blank.
 A second sidebar section, `Active Sessions`, sits directly below the team
 panel and lists the project's sessions with the model running each one.
 
-- Scope: every session of the project, across all tabs — root (parent)
-  sessions and child sessions alike. Unlike the team panel (R3) it is not
-  scoped to the viewed tab.
+- Scope: every session of the current OpenCode project, across all tabs —
+  root (parent) sessions and child sessions alike. A session belongs to the
+  project when its `projectID` equals the current project's id (resolved
+  from the viewed session, else from the current location). Unlike the team
+  panel (R3) it is not scoped to the viewed tab. Archived sessions
+  (`time.archived` set) never show, not even as the last-active fallback.
 - Running state: while at least one session of the project is `running`,
   the section lists only running sessions; no idle or finished session is
   mixed in.
