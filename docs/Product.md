@@ -2,9 +2,8 @@
 
 Live subagent-model status for the OpenCode TUI: a panel shows the project's
 subagent team — which roles exist, which are working, on which model, and how
-full each model's context window is. A second section lists every active
-session of the project, parent or child, with the agent and model running
-it.
+fast each instance is producing output. The panel covers every tab of the
+current OpenCode project (R14).
 
 Requirements R1-R14 are the contract. Numbers here are binding: any change to
 one moves its design section and its boundary test fixtures in the same
@@ -68,8 +67,8 @@ Rows carry:
 
 ## R3 — Instance rows
 
-One instance row per running child session of that role, scoped to the tab
-currently viewed (other tabs' sessions are invisible here).
+One instance row per running child session of that role, across every tab
+of the current project (R14 replaces the earlier viewed-tab scope).
 
 - Indented under the role with tree glyphs `├` (more follow) and `└` (last).
   Unnumbered.
@@ -232,7 +231,11 @@ panel building must not leave the sidebar blank.
 - Code-reviewer: runs the unit suite, and re-checks fixtures before
   reporting either a clean state or findings.
 
-## R13 — Active Sessions section (human decision A.15)
+## R13 — Active Sessions section (human decision A.15) — superseded by R14
+
+Superseded by R14 (human decision A.16): the section is removed. The text
+below is kept as history only; it is not part of the contract.
+
 
 A second sidebar section, `Active Sessions`, sits directly below the team
 panel and lists the project's sessions with the model running each one.
@@ -276,30 +279,32 @@ panel and lists the project's sessions with the model running each one.
 - Out of scope for now: opening a session from this section, and listing
   parent sessions in the `/subagents` picker.
 
-## R14 — Agent name on Active Sessions entries (human decision A.16)
 
-The second line of every Active Sessions entry (R13's `└` line) shows the
-agent running the session beside its model, instead of the model alone.
+## R14 — Project-wide team panel (human decision A.16)
 
-- Applies to every entry the section lists: running entries and the
-  last-active fallback entry, parent (root) and child sessions alike. A
-  parent session shows its primary agent (for example `build` or `plan`); a
-  child session shows its subagent (for example `coder` or
-  `code-reviewer`, as defined in `.opencode/agents`).
-- Agent text: the same name the team panel's role row shows for that agent
-  (R2) — the agent definition's display name, else the session's agent id.
-- Format: the team panel role row's format (R2, R5), not a free-text join.
-  After the `└ ` prefix, the line's remaining width splits into an agent
-  name field and a model field with one gap cell between them, by the same
-  proportional rule as the role row (name 40% rounded, model the remainder)
-  and the same floors. The agent name clips with `…` when it exceeds its
-  field; the model is R8's short `Provider/Model` label clipped by R5's
-  provider/model split rule. No separator character is added between the
-  two fields.
-- Narrow widths: the truncation rules are the role row's. When a floor
-  binds, the design applies the role row's fallback behaviour adapted to
-  the line's width; every line stays exactly the team panel's row width.
-- A session that carries no agent id shows its model alone across the whole
-  field, as R13 did before R14.
-- Unchanged: the title line, nesting, indent, order, the 6-line cap and
-  `+N more`, colours, visibility, and the team panel itself.
+The team panel covers every tab of the current OpenCode project, and the
+Active Sessions section (R13) is removed. The human asked for R13 only
+because team rows stayed idle for subagents running in another tab (for
+example a session Claude started); R14 fixes that in the team panel itself.
+
+- Scope: a child session (one with a parent) is in scope when it belongs to
+  the current project — its `projectID` equals the current project's id,
+  resolved as R13 did (from the viewed session, else from the current
+  location) — whatever tab it runs in. Archived sessions are out of scope.
+  With no resolvable project the panel has no instances, never every
+  session of every project.
+- Everything R2-R7 derives from instances uses this scope: role rows go
+  working, instance rows (title, model per A.10, speed bar) appear, the R4
+  grace window applies, `N` in `Project Team Members N/M` counts working
+  roles project-wide, ordering and overflow (R7) run over the project-wide
+  set, and compact mode's `sub N` counts running subagents project-wide.
+- The `/subagents` picker (R9) lists the same project-wide running
+  subagents, so a subagent shown in the panel can always be opened from it.
+- Parent sessions never get a row (unchanged from R3), and there is no
+  last-active fallback: with nothing running, every role row is idle as
+  before.
+- Removed: the `Active Sessions` section with its title, entries, overflow
+  line and unavailable line, and the `sessions` option (an existing
+  `sessions` key in a user's config is ignored, never an error).
+- Unchanged: row shapes and layout arithmetic (R5), colours, the 10-line
+  body, placement, member selection (A.8), and model resolution (R8).
