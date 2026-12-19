@@ -10,6 +10,14 @@ When your agents work in several sessions at once, OpenCode hides what each one 
 
 It is most useful when your subagents run on different models from your main agent: you can confirm at a glance that each one is using the model you configured, without opening its session. This includes if you use different harness as main orchestrator (ex.Claude Code) and opencode CLI as workers.
 
+<img src="./docs/images/opencode-window.png" alt="OpenCode with the main Build agent and three subagents running, the team panel in the right-hand sidebar" width="90%" />
+
+<p>
+  <img src="./docs/images/panel-working.png" alt="The team panel while Build and three subagents are working" width="48%" />
+</p>
+
+Real capture from OpenCode 2.6.4 with the plugin, in a project with four agent definitions. The main `Build` agent has launched all four role agents in parallel on a trivial task. The sidebar lists `Build` first, with its own session under it, then `coder`, `design-reviewer` and `code-reviewer`, each with its session and a speed bar. `designer` has already finished, so its row is grey again, and the title reads `3/4` for the three team roles still working. The footer's `3 subagents` is OpenCode's own count. Colours follow your OpenCode theme and each agent's `color`.
+
 Version in this repo: `1.7.0`. Latest on npm: see the badge above.
 
 ## Quick start
@@ -38,7 +46,7 @@ The panel is a tree. Each top-level row is an agent; each session that agent is 
 
 ```text
 Project Team Members 2/4
- 1.build
+ 1.build        [built-in]
  └ Ship R15 Zen/Opus 5.5      ▓▓▓░░
  2.coder        Go/GLM-5.3
  ├ Implement sessions panel   ▓▓▓▓░
@@ -53,10 +61,10 @@ Project Team Members 2/4
 Reading it:
 
 - `2/4` in the title means 2 of the 4 agents defined in `.opencode/agents` are working. Only your own definitions count: the temporary `build` and `explore` rows count in neither number.
-- `build` is a main agent. Main agents, and OpenCode's built-in agents, get a row only while they have a running session, and disappear when it ends. A main agent's row shows no model, so its sessions show theirs.
+- `build` is a main agent and one of OpenCode's built-in agents. Main agents and built-ins get a row only while they have a running session, and the row disappears when it ends. Built-in rows carry the `[built-in]` tag instead of a model, so their sessions show theirs.
 - A grey agent is idle. A coloured agent has at least one running session; the colour comes from the agent definition's `color`, or the theme's success green when none is set.
 - `├` and `└` rows are sessions, one per running session of the current project, top-level or subagent, whichever tab it runs in.
-- `[built-in]` marks one of OpenCode's built-in agents (such as `explore`) rather than one of your own definitions. Its agent row shows no model; its session rows do.
+- `[built-in]` marks one of OpenCode's built-in agents (such as `build` or `explore`) rather than one of your own definitions. Its agent row shows no model; its session rows do.
 - A session's model is shown only when it carries information: when the session runs on a different model from its agent's definition (for example a per-session override), or when the model is unknown. In the example, the second `coder` session was started on Grok instead of the agent's GLM, so its model is shown; the first runs the agent's default, so its title gets the space.
 - A finished session disappears at once. A failed or interrupted one stays for 30 seconds in the theme's warning colour, then folds back into its agent. In the example, `code-reviewer` just failed.
 - The body holds 10 lines. Anything beyond folds into one line, `+2 more · /subagents`, and an agent is never split from its sessions.
