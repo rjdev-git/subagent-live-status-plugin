@@ -1,6 +1,7 @@
 # Design — subagent-live-status-plugin
 
-Binding design for R1–R13 of `docs/Product.md`. `docs/Product.md` is the
+Binding design for R1–R14 of `docs/Product.md`; R13 is superseded by R14
+(human decision A.16). `docs/Product.md` is the
 contract; this document is how the contract is realised. Precedence:
 `docs/Product.md` > this document > code. Requirement sections restate the
 contract numbers; §6 is the single place where those numbers are bound to
@@ -10,8 +11,8 @@ Implementation split:
 
 | Layer | File | Owns |
 | --- | --- | --- |
-| pure view model | `src/lib/collect.ts` | role/instance selection, ordering, model resolution, clipping, bar arithmetic, grace state, numbering, overflow, the Active Sessions tree (R13) |
-| TUI | `src/tui.tsx` | host sources, theme colours, glyph rendering, 1 s ticker, slots, commands, picker, two-section render, per-section error guards |
+| pure view model | `src/lib/collect.ts` | role/instance selection, project-wide instance scope (R14), ordering, model resolution, clipping, bar arithmetic, grace state, numbering, overflow |
+| TUI | `src/tui.tsx` | host sources, theme colours, glyph rendering, 1 s ticker, slots, commands, picker, one guarded panel render |
 | bootstrap | `src/index.ts` | plugin registration only |
 
 Nothing in `collect.ts` may import the TUI SDK: every contract number must be
@@ -82,30 +83,22 @@ testable from plain data.
   `N` can exceed `M` (`2/1`: one member and one temporary role working, one
   member known) in charter mode (A.8).
 - The team panel renders while `total > 0`; at `total = 0` it renders
-  nothing, but the slot is not empty: the Active Sessions section still
-  renders when it has a project session (R13; independent visibility, T43).
-  With no team panel there is no `<text>` node `P`, so C51 yields `undefined`
-  (rung 1 unavailable) and C53 can never be stable; the section adopts
-  `rowWidth`'s remaining outcome for that pass: `clamp(detected)` from rungs
-  2/3 when the probe yields a width, else
+  nothing. With no team panel there is no `<text>` node `P`, so C51 yields
+  `undefined` (rung 1 unavailable) and C53 can never be stable; the pass
+  adopts `rowWidth`'s remaining outcome: `clamp(detected)` from rungs 2/3
+  when the probe yields a width, else
   `declared = max(MIN_ROW_CELLS, width ?? DEFAULT_WIDTH)` (C47) — in
   `prompt.footer` (no probe) that is the configured width raised to 19.
-- **R13 terms.** **Active project id** — `activeProjectID(sources)`: the
-  viewed session's `projectID` when one resolves, else the id of the project
-  whose `canonical` matches the current location directory (exact match
-  first, then the longest path-boundary prefix), else `undefined` (§R13).
-  **Project session list** — the sessions of `sources.sessions.list()` whose
+- **Active project id (R14; introduced for R13)** — `activeProjectID(sources)`:
+  the viewed session's `projectID` when one resolves, else the id of the
+  project whose `canonical` matches the current location directory (exact
+  match first, then the longest path-boundary prefix), else `undefined`
+  (R3, §2, F42).
+- **In-scope session (R14)** — a child session (`parentID` set) whose
   `projectID` equals the active project id and whose `time.archived` is
-  unset, the Active Sessions section's universe (F42). **Running (R13)** —
-  `sources.sessions.status(id) === "running"`. **Listed entry (R13)** — a
-  session in the section's entry set: every running session while any runs,
-  else the single most recently active session. **Depth (R13)** — the number
-  of listed ancestors counted by the nesting walk; a parent-cycle revisit
-  makes the entry a root at depth 0. The indent
-  `min(depth, SESSIONS_MAX_INDENT_LEVELS) × SESSIONS_INDENT_CELLS` is what
-  C58 caps. **Entry (R13)** — one
-  listed session's two lines: its title line and its `└` model line. Both
-  lines share the entry's indent and colour.
+  unset. It is the team panel's instance universe, read across every tab; an
+  undefined active project id makes it empty, and a parent session is never
+  in it. Running or grace is decided afterwards (§R3).
 
 ## R1 — Always-visible team panel
 
@@ -127,17 +120,14 @@ subagent-capable agent (the R2 member set; see F7).
   `sidebar.content`.
 - Body: maximum 10 lines, excluding the title and the overflow line.
 - `compact` mode replaces the title + body + overflow with the single line
-  `sub N`, where N = running subagent count in the panel's scope. Compact is
-  rendered whenever `total > 0`; it is not an additional line.
+  `sub N`, where N = running subagent count in the panel's scope (project-wide,
+  R14). Compact is rendered whenever `total > 0`; it is not an additional line.
 
 Rendered height of the team panel: `1 + rows.length + (more > 0 ? 1 : 0)`
-lines in full mode, `1` line in compact mode. That is the team panel's own
-height only: R13's Active Sessions section renders independently in the same
-slot (below the team panel when it renders) and adds its own title, entry and
-overflow lines, or none when hidden. R1 fixes a colour for the title ("the
-theme's base (white) colour") and R2/R4 fix row colours, but no requirement
-names a colour for the compact line `sub N`. The design's choice is raised as
-F15; it is not settled here.
+lines in full mode, `1` line in compact mode. R1 fixes a colour for the
+title ("the theme's base (white) colour") and R2/R4 fix row colours, but no
+requirement names a colour for the compact line `sub N`. The design's choice
+is raised as F15; it is not settled here.
 
 ## R2 — Role rows
 
@@ -201,8 +191,8 @@ use the same clipping and fallbacks.
 
 ## R3 — Instance rows
 
-One instance row per running child session of that role, scoped to the tab
-currently viewed (other tabs' sessions are invisible here).
+One instance row per running child session of that role, across every tab of
+the current project (R14, A.16).
 
 - Indented under the role with tree glyphs `├` (more follow) and `└` (last).
   Unnumbered.
@@ -231,10 +221,35 @@ currently viewed (other tabs' sessions are invisible here).
 
 Rules:
 
-- Scope is the root session family of the session the slot is rendering
-  (`sources.sessions.root(slotSessionID)`). A session belongs to the tab when
-  its root equals that root. With no viewed session the instance set is
-  empty, not "all tabs" (F11; G2).
+- **Scope (R14, A.16).** An in-scope session is a child session (`parentID`
+  set), of the active project, and not archived:
+  `session.projectID === activeProjectID(sources)` and
+  `session.time?.archived === undefined`. The tab is not a scope input any
+  more: `sources.sessions.root()` is not called, and a child of another tab
+  of the same project is an instance exactly like one of the viewed tab.
+  Parent sessions are never instances (the `parentID` check), even when they
+  run. The archived exclusion is structural: a set `time.archived` excludes
+  even when it is `0`, and it runs before the running/grace state, so an
+  archived session is never active, grace, or a temporary row. An
+  `undefined` active project id yields no instances, never every session (a
+  session of another project can never show, F42).
+- **Active project id (F42, kept from R13).** `activeProjectID(sources)`
+  resolves in Product's order: (1) the viewed session's `projectID` when
+  `sources.viewedSessionID` is set and `sources.sessions.get` resolves it (a
+  stale id falls through to step 2 rather than hiding everything); (2) the
+  current location directory (`sources.locationDirectory`, filled from
+  `context.location ?? context.data.location.default()`) matched against
+  `sources.projects` (`context.data.project.list()`, each `{ id, canonical
+  }`): exact `canonical === directory` first, else the longest `canonical`
+  that is a path-boundary prefix of the directory (a worktree or
+  subdirectory of that project; trailing separators are stripped, the
+  host's canonical absolute paths are compared as strings, and two distinct
+  canonicals cannot both be the longest prefix); (3) `undefined` when
+  neither resolves. `project.get(id)` is not read (one accessor per source).
+  The TUI fills the three `Sources` fields; the pure layer stays total when
+  they are missing (nothing resolves, so no instances). The `sessionID`
+  scope argument is removed from `panel()` and `collect()`: the viewed
+  session reaches the pure layer as `sources.viewedSessionID` only.
 - A child session is attributable only when `session.agent` names a member
   role or, in charter mode, a visible builtin eligible for a temporary row
   (R2, §2.1). Running children of hidden, primary, unknown, or non-member
@@ -567,15 +582,22 @@ keybind via `bind`.
 
 Design decisions:
 
-- The picker is global: all running child sessions, not scoped to the viewed
-  tab (F9). It uses the same running-child predicate as R3 without the scope
-  filter.
+- The picker is project-wide, not tab-scoped (R14, A.16; F9 settled): it
+  lists running child sessions whose `projectID` equals `activeProjectID`
+  and whose `time.archived` is unset, the same scope as the team panel's
+  instance set. With no resolvable project it lists nothing (the existing
+  "No subagent is running." alert). Grace instances are not listed: the
+  picker lists running subagents only.
 - A.8 changes nothing here: the picker lists running subagent sessions only,
   so a running builtin already appears, and nothing idle is listed. It keeps
   `collect()`'s predicate and applies no member filter; the panel's member
-  set and temporary rows are a sidebar concern only. The R9 references to R3
-  stay true because R3's running-child predicate did not change, only the
-  attribution to a role.
+  set and temporary rows are a sidebar concern only. Because it has no member
+  filter, its set contains every active (running) instance the panel shows
+  (R14's guarantee that a shown subagent can be opened from the picker),
+  while a running non-member session stays openable too. Grace instances are
+  not listed (R9 is running-only): if R14's guarantee is meant to cover grace
+  rows too, that collides with R9 and is a finding for the PM, not a superset
+  this design asserts.
 - Fields: title line `agent · model`; the model label clips at 96 cells
   (`PICKER_MODEL_CELLS`) and the agent clips at 24 cells
   (`PICKER_AGENT_CELLS`) by the §1.3 `clip` rule. The budgets are
@@ -642,10 +664,10 @@ Design:
 - The pure layer stays total where it can: missing lists, missing sessions,
   cycles, missing usage, and missing limits return empty/undefined instead of
   throwing.
-- R13's section is guarded on its own (see R13): a throw there keeps its own
-  last good view and its own deduplicated toast, and never discards the team
-  view built in the same pass; the reverse holds too. With no last good view
-  the section renders C62's muted line instead of disappearing silently.
+- A.16 leaves one rendered section in the slot, so one guard covers it: the
+  project-list read that the R14 scope needs sits inside the same guarded
+  memo as the rest of the pass, and a throw there is an ordinary R11 failure,
+  not a second section's.
 
 ## R12 — Verification
 
@@ -655,181 +677,34 @@ Design:
 - Code-reviewer: runs the unit suite, and re-checks fixtures before
   reporting either a clean state or findings.
 
-The testable surface is the pure layer: `panel`, `sessionsPanel` (R13:
-returns the section title, the entry lines, `more`, and the running/last-active
-state, or `undefined` when the section is hidden), `sessionIndent` (R13: the
-capped indent cells of one depth), `activeProjectID` (R13: the viewed
-session's project id, else the location-to-project match, else `undefined`),
-`clip`, `fitModel`,
+The testable surface is the pure layer: `panel` (including the R14 project
+scope), `activeProjectID` (the viewed session's project id, else the
+location-to-project match, else `undefined`), `collect` (the picker's
+project-wide running set), `clip`, `fitModel`,
 `speedTps` (returns tokens per second or `undefined`), `barFill` (returns
 0–`BAR_CELLS`), `barTone` (returns `"success" | "muted"`), `resolve`/`modelRef`,
 `labeler`, `elapsed`, `filterRows`, and `memberSet` (§2.1, C32). Theme
 mapping must be expressed through a pure state/tone result so the colour rules
-of R2/R4/R6 and the R13 entry states are testable without the SDK.
+of R2/R4/R6 are testable without the SDK.
 
-## R13 — Active Sessions section (human decision A.15)
+## R13 — Active Sessions section (human decision A.15) — superseded by R14
 
-A second sidebar section, in the same slot and directly below the team panel
-(R1's `placement`). It has its own title, body, overflow line, visibility and
-R11 guard; it shares no row, counter or fold with the team panel.
+Superseded by R14 (human decision A.16): the Active Sessions section is
+removed from the product. Nothing here is implemented any more.
 
-- **Scope.** Every session of the project, across all tabs: root sessions (no
-  `parentID`) and child sessions alike. The entry set is built from
-  `sources.sessions.list()` with no `root()` call and no viewed-tab filter, so
-  R3's tab scope does not apply and R3's `!session.parentID` skip does not
-  either. There is no member or visibility filter: a session of a hidden or
-  primary agent is listed like any other. **Project filter:** a session
-  belongs to the project when
-  `session.projectID === activeProjectID(sources)` (resolution below);
-  sessions of another project are dropped before the running set and the
-  fallback. **Archived exclusion:** a session with `time.archived` set is
-  dropped too, before the running set and the fallback, so it can never be
-  the last-active entry. The pure structural `SessionInfo` declares the two
-  fields this filter reads (`projectID: string`,
-  `time?: { created?: number; updated?: number; idle?: number; archived?: number }`).
-  The host's `SessionInfo` also carries `location: LocationPublicRef`
-  (`{ directory: AbsolutePath }`); the design deliberately does not read it
-  for scoping, because R13 scopes by project id and a session's worktree
-  directory need not equal `Project.canonical`. Host fields: `projectID:
-  ProjectID`, `location: LocationPublicRef`, `time.archived?: number`
-  (`@opencode/client` generated `types.d.ts:2989-3015`, `524-526`), and
-  `context.data.session.list()` takes no location argument
-  (`@opencode/plugin` `tui/context.d.ts:38-44`), so this filter is the only
-  project scoping (F42).
-- **Active project id (F42).** `Sources` gains three optional fields:
-  `viewedSessionID?: string`, `locationDirectory?: string`, and
-  `projects?: Array<{ id: string; canonical: string }>` (the TUI fills them
-  from the viewed-session id, the current location (else the default
-  location), and the project list).
-  `activeProjectID(sources)` resolves in Product's order: (1) when
-  `sources.viewedSessionID` is set and
-  `sources.sessions.get(viewedSessionID)` resolves, that session's
-  `projectID`; a viewed id that does not resolve falls through to step 2
-  rather than hiding the section; (2) otherwise from the current location:
-  `sources.locationDirectory` (the TUI's
-  `context.location ?? context.data.location.default()`, its `directory`
-  string) against `sources.projects` (`context.data.project.list()`, each
-  `{ id, canonical }`): an exact `canonical === directory` match first, else
-  the project with the longest `canonical` that is a path-boundary prefix of
-  `directory` (a worktree or subdirectory of that project; trailing
-  separators are stripped before comparing, both values are the host's
-  canonical absolute paths compared as strings, and two distinct canonicals
-  cannot both be the longest prefix); (3) `undefined` when neither resolves.
-  `project.get(id)` is not needed: `list()` already carries every project's
-  `canonical`.
-  An undefined id yields an empty project session list and hides the section:
-  it never widens to every session, so a session of another project can
-  never show. When the project list is not loaded yet, the id is undefined for
-  that pass and the section appears on the next pass once it loads; no
-  `project.sync` is issued. `Project.canonical` is an `AbsolutePath`
-  (`types.d.ts:1035-1044`); `context.data.project.list()` is the host read
-  (`tui/context.d.ts:73-83`). `get()` exists on the same context but is never
-  read for R13 (one accessor per source).
-- **Running set.** A session is running when
-  `sources.sessions.status(id) === "running"`. While at least one session of
-  the project runs, the section lists exactly the running sessions; no idle or
-  finished session is mixed in.
-- **Last-active fallback.** While none runs, the section lists exactly one
-  session: the one with the greatest rank, where a session's rank is
-  `time.updated ?? time.created` (nullish, so a `0` timestamp is a value). A
-  missing rank sorts last; ties break on session id ascending, which also
-  decides the case where every timestamp is missing. The entry is muted and
-  the title says so. With an empty project session list (after the project and
-  archived filters) the section is hidden: no title, no line.
-- **Title.** Running state: `Active Sessions N` (C59), N = running sessions in
-  the project, folded entries included. Fallback state:
-  `Active Sessions · last active` (C59 + C60). Both are
-  `theme.text.base`. Every line of the section, title and overflow included,
-  is exactly `W` cells: each is clipped with the §1.3 `clip` rule and padded to
-  `W`.
-- **Entry shape.** Two lines, never one: the session title on the first line,
-  and the session's model under it on a `└` line. The model line is always the
-  entry's last line and always uses `└` (there is no `├` variant, because
-  entries are not joined on their title lines). Both lines share the entry's
-  indent and colour. Title text is `cleanTitle(session.title ?? session.id)`;
-  model text is R8's short `Provider/Model` label for
-  `modelRef(session, sources)` through the same labeler as C35, or
-  `UNKNOWN_MODEL` when no ref resolves, clipped by §1.3's provider/model split
-  rule inside the model field.
-- **Pure shape.**
-  `sessionsPanel(sources, width, maxLines = SESSIONS_BODY_MAX_LINES)` returns
-  `undefined` when the section is hidden, else
-  `{ title, entries, more }` with
-  `entries: Array<{ titleLine: string; modelLine: string; state: "running" | "last"; agentColor?: string }>`.
-  The TUI renders each entry's two lines verbatim and maps `state`/`agentColor`
-  to the colour rule; it composes no line text (the A.9 `row.head` pattern).
-- **Layout arithmetic** for an entry at depth `d`, with `W` the team panel's
-  adopted width from the same pass (§1.4, C47):
+- The `sessions` option is gone: `readOptions` never reads `raw.sessions`, and
+  an existing `sessions` key in a user's config is ignored, never an error
+  (Product R14).
+- `sessionsPanel`, `sessionIndent`, `SessionsEntry` and `SessionsView` are
+  deleted with the section, together with the second render block, its
+  independent R11 guard and its failure dedupe; R11 is one guard again.
+- Constants C54–C62 are retired (§6) and scenarios T38–T45 are retired; the
+  numbers are not reused.
+- `activeProjectID` survives and now scopes the team panel's instances (R14,
+  R3, §2); its resolution text moved to R3.
+- F42's resolution facts stay in force for R14; F9, F11 and F28 are settled
+  by A.16 (§8).
 
-  ```
-  sessionIndent(d) = min(d, SESSIONS_MAX_INDENT_LEVELS) × SESSIONS_INDENT_CELLS   // C56, C58
-  titleField(d)    = W − sessionIndent(d)
-  modelField(d)    = W − sessionIndent(d) − SESSIONS_MODEL_PREFIX_CELLS           // C57
-  titleLine        = " ".repeat(sessionIndent(d))
-                     + padCells(clip(cleanTitle(title), titleField(d)), titleField(d))
-  modelLine        = " ".repeat(sessionIndent(d)) + "└ "
-                     + padCells(fitModel(label, modelField(d)), modelField(d))
-  ```
-
-  Every line is `sessionIndent(d) + titleField(d) = W` or
-  `sessionIndent(d) + 2 + modelField(d) = W`.
-  The section never measures its own width and never calls `rowWidth`: one
-  adopted `W` per pass serves both sections, and in `prompt.footer` it is the
-  configured width raised to `MIN_ROW_CELLS = 19`, exactly as for the team
-  panel (F34).
-- **Nesting.** Depth is the number of listed ancestors above the session. Walk
-  `parentID` upward with a visited set: count a step when that id is listed,
-  and keep walking through unlisted sessions, so a running grandchild of an
-  idle parent still nests under its nearest listed ancestor. A revisit (a
-  parent cycle, including a self-parent) makes the entry a root at depth 0:
-  a cyclic chain cannot be a tree, so every member of a cycle starts at the
-  left and is emitted once. A session with no listed ancestor also starts at
-  the left.
-- **Depth cap (C58).** `sessionIndent(d) = min(d, 5) × 2`, at most 10 cells.
-  At the 19-cell floor this leaves 9 title cells and 7 model cells, so `fitModel`'s
-  split rule (which needs a budget of 3) always applies. The cap is a guard:
-  the 6-line body renders at most 3 entries, whose pre-order depth is at most
-  2, so no emitted row reaches it.
-- **Order.** Tree order, pre-order: each root (no listed ancestor), then its
-  children recursively. Siblings sort by `time.created` ascending, missing
-  last, ties on session id ascending; roots are siblings under the same rule.
-  The fallback entry is a single root.
-- **Size and overflow.** The body is capped at 6 lines (C54) made of 2-line
-  entries (C55). Entries are emitted in tree order until the next entry would
-  exceed the cap; that entry and every later one fold whole (an entry never
-  splits from its model line). `more` = the number of folded sessions, not
-  lines, rendered as `+N more` (C61) in `theme.text.muted` and padded to `W`.
-  The title count N includes folded sessions; the overflow line is outside
-  the body cap.
-- **Colour.** Title `theme.text.base` (both title forms). A running entry's
-  two lines use the agent definition colour of `session.agent` from the live
-  agent list, falling back to `theme.text.feedback.success.base` when the
-  agent is missing or has no colour; an unparseable colour is data and falls
-  back silently (R11). The fallback-state entry and the `+N more` line are
-  `theme.text.muted`. The section has no boxes and no fill, so `barTone` is
-  never called for it.
-- **Visibility.** Hidden in `compact` mode (R1's `sub N` is the only line
-  then). Option `sessions: false` turns the section off; the default is on.
-  It follows the plugin's `placement` (same slot as the team panel). Its
-  visibility is independent of the team panel's `total > 0` gate: when the
-  team panel renders nothing, the section still renders at the top of the
-  slot, and when it has no session the team panel is unaffected. No timer runs
-  for it: there is no grace or time window, and the host's session status
-  events already bump the view.
-- **R11.** The section is built in its own guard: a throw keeps its own last
-  good view (the team view of the same pass is untouched), toasts once per
-  distinct message with its own dedupe, and, while no good view exists,
-  renders the single muted line of C62. A later success replaces it. The pure
-  builder stays total: missing lists, missing parents, cycles and missing
-  timestamps return empty or `undefined`, never a throw.
-- **Design choices Product leaves open, decided here:** 2 indent cells per
-  level (C56); the width is the team panel's adopted `W`, never a second
-  measurement; parent cycles make their members roots; the depth cap is 5
-  levels (C58); title, overflow and fallback lines are padded to `W` like
-  entries; the model line uses the same indent as its title line; entries are
-  unnumbered (no role-number field).
-- **Out of scope (Product):** opening a session from this section, and listing
-  parent sessions in the `/subagents` picker.
 
 ---
 
@@ -1582,23 +1457,22 @@ recompute.
 
 | Source | Provides | Feeds |
 | --- | --- | --- |
-| `context.data.location.agent.list(location)` | id, name, model, mode, hidden, color | member-set snapshot (mode, member roles, `M`); definitions for temporary builtin rows; agent models/colours/names; R8 step 2; live definition model as the A.10 role baseline for a temporary row; R13 entry colour (live list by `session.agent`) |
+| `context.data.location.agent.list(location)` | id, name, model, mode, hidden, color | member-set snapshot (mode, member roles, `M`); definitions for temporary builtin rows; agent models/colours/names; R8 step 2; live definition model as the A.10 role baseline for a temporary row |
 | member-set snapshot (TUI, A.8) | `MemberSet` from `memberSet(agent.list)` on the first render per location | `view.mode`, member idle rows, `total` (`M`), temporary-row classification (§2.1), A.10 role baseline for member rows |
-| `context.data.session.list()` | sessions, root and child: id, parentID, agent, model, title, outcome, time (created, updated, archived), projectID, location | instance set, attribution to a role, title, grace eligibility; R13 project and archived filters, then the running set or last-active candidate |
-| `context.data.session.get(id)` | one session by id | ancestor walk for R8; R13 nesting walk; R13 active project id from the viewed session; session open |
-| `context.data.project.list()` | `Project`: id, canonical (an `AbsolutePath`), and the rest of the host record | R13 active project id only (exact canonical match, else longest path-boundary prefix of the location directory, F42); read in the pass, no sync. `project.get(id)` is not an R13 source |
-| `context.data.location.default()` (or the plugin's `context.location`) | `LocationRef.directory` | R13 active project id fallback: the current location directory against `Project.canonical` (F42) |
-| `context.data.session.root(id)` | root session id | tab scope (R3 only; R13 never reads it) |
-| `context.data.session.status(id)` | `running` / `idle` | active vs not; R13 running set |
+| `context.data.session.list()` | sessions, root and child: id, parentID, agent, model, title, outcome, time (created, updated, archived), projectID, location | instance set (child sessions of the active project, archived excluded), attribution to a role, title, grace eligibility; compact's running count and the picker's rows read the same scoped list |
+| `context.data.session.get(id)` | one session by id | ancestor walk for R8; active project id from the viewed session (R14); session open |
+| `context.data.project.list()` | `Project`: id, canonical (an `AbsolutePath`), and the rest of the host record | active project id for the R14 team scope (exact canonical match, else longest path-boundary prefix of the location directory, F42); read in the pass, no sync. `project.get(id)` is not a source |
+| `context.data.location.default()` (or the plugin's `context.location`) | `LocationRef.directory` | active project id fallback (R14): the current location directory against `Project.canonical` (F42) |
+| `context.data.session.status(id)` | `running` / `idle` | active vs not (R3/R4); the picker's running filter |
 | `context.data.session.message.list(id)` | assistant messages with optional `tokens` (`output`, `input`, `reasoning`, `cache`) and `time.created` / `time.streamed?` / `time.completed?` | instance `tps` numerator and denominator (chain below); role rows derive no speed (A.14) |
 | `context.data.session.sync(id)`, `context.data.session.message.sync(id)` | loads one session / its messages into the TUI data cache | populates `session.list`/`session.get` and `message.list` before they are read (G16) |
 | `context.data.location.model.list(location)` | model id, modelID, providerID, name | model display names only; `limit.context` is no longer read |
 | `context.data.location.provider.list(location)` | provider id, name | provider display names / short label last word |
-| `context.theme` | `text.base`, `text.muted`, `text.feedback.success/warning.base` | title, idle/active/grace role and instance text; instance filled boxes (success) and empty boxes (muted) (A.14: role rows have no boxes); R13 title (base), running entry (agent/success), fallback entry and overflow (muted) |
+| `context.theme` | `text.base`, `text.muted`, `text.feedback.success/warning.base` | title, idle/active/grace role and instance text; instance filled boxes (success) and empty boxes (muted) (A.14: role rows have no boxes) |
 | `usePanel()` frame (`PanelFrame.sidebar`, SDK `gui/solid.d.ts:33-70`; module resolved at runtime, F38) | `placement()`, `visible()`, sidebar `opened()`, `transition()` (stored width loaded), `width()` in CSS px | rung 2/3 probe only (§1.4, A.11, A.12); layout, never row data and never a sync trigger |
 | `context.renderer` (`CliRenderer`) | `root` (layout tree root), `width`/`height` in terminal cells, `resolution` device px or `null`, `"resize"` event | rung 1 layout read (C51) and rung 2 cell calibration (C52), plus the renderer `resize` invalidation (§1.4, A.12); layout only, never row data |
 | `context.storage.store("subagent-live-status-plugin")` | persisted `{ compact }` | R10 |
-| slot input `sessionID` | viewed session id | R3 tab scope; compact count scope; R13 active project id resolution from the viewed session (step 1, `sources.viewedSessionID`) |
+| slot input `sessionID` | viewed session id | active project id resolution step 1 (`sources.viewedSessionID`); no tab scope (R14) |
 | host events (`session.created/deleted/moved/forked/renamed/status/idle/agent.selected/model.selected/execution.started/succeeded/failed/interrupted`, plus `session.step.ended` and `session.message.content.updated`) | invalidation; on `session.created` and `session.execution.started` also a sync trigger, on `session.step.ended` a message re-sync trigger (known-fire: final `tokens` per completed assistant step), on `session.message.content.updated` a second re-sync trigger (delivery unverified; G16) | bump the view signal; load the instance session then its messages; re-read messages when an assistant step ends |
 | 1 s ticker | clock while a grace row exists; doubles as a recompute trigger for `tps` (R6) | recompute `now` for grace expiry and re-run `panel()` |
 
@@ -1645,16 +1519,18 @@ either: it removes the role-level speed derivation, so a role row reads no
 `message.list` and aggregates no `tps`; the instance `tps` chain above and its
 sync triggers are unchanged.
 
-R13 (A.15) adds no sync and no subscription. The section reads the session
-list, `status(id)` and `get(id)` that the pass already consults, the location
-and project list for the active project id (F42), plus the live agent list for
-its entry colour; it never calls `session.root` (no tab scope),
-`message.list` (no speed bar), `session.sync` or `message.sync`, so G16's gate
-keeps exactly its triggers and bypass. The project and location reads are
-cache reads inside the same pass: no `project.sync`, no new host event, and a
-project-list change re-runs the pass through the ordinary reactive read. It is
-recomputed every pass like the team view, has no timer (no grace window), and
-its width is the same adopted `W` (§1.4), never a second measurement.
+R14 (A.16) adds no sync and no subscription. The project-wide instance scope
+reads the session list, `get(id)` (the viewed-session lookup), the location and
+the project list that the pass already consults; it never calls
+`session.root` (no tab scope), and it issues no `session.sync` or
+`message.sync` of its own, so G16's gate keeps exactly its two triggers and
+its once-per-session bypass. The project and location reads are cache reads
+inside the same pass: no `project.sync`, no new host event, and a project-list
+change re-runs the pass through the ordinary reactive read. `projects` is
+filled in `sources()` next to `viewedSessionID` and `locationDirectory`, so the
+team panel, the compact line and the picker all resolve the same scope; a
+throw in that read is an ordinary R11 failure of the one guard, not a second
+section's.
 
 ### 2.1 Member selection (A.8)
 
@@ -1807,7 +1683,8 @@ the messages cannot yield a speed (§R6).
   else idle.
 - A finished succeeded session, an out-of-window failure, a running session
   of a hidden/primary/unknown agent, a running non-member non-builtin session,
-  and any session in another tab produce no row. A temporary builtin role is
+  an archived session, and any session of another project produce no row
+  (R14). A temporary builtin role is
   active or grace only; it has no idle row.
 - Title is `theme.text.base`; the overflow line is `theme.text.muted`.
 - The built-in tag is part of the row text, so it takes the row colour above
@@ -1824,15 +1701,8 @@ the messages cannot yield a speed (§R6).
   row text, the tag, the instance boxes and `barTone` keep the rules above,
   and a live width change re-renders the same state (§1.4). A.14 moves the
   role field sizes only and leaves every text-colour rule unchanged.
-- Active Sessions (R13, A.15): the title is `theme.text.base` in both title
-  forms; a running entry's two lines take the agent definition colour (else
-  success green, with an unparseable colour falling back silently); the
-  fallback-state entry and the `+N more` line are `theme.text.muted`; the R11
-  fallback line is muted. The section carries no fill cells, so `barTone` is
-  never called for it.
 - The panel is hidden at `total = 0`; compact is shown at `total > 0` and is
-  the only line then. R13's section is hidden in compact regardless of its
-  own session count.
+  the only line then.
 
 ## 4. Orderings and overflow
 
@@ -1857,19 +1727,6 @@ the messages cannot yield a speed (§R6).
    unnumbered. `working` counts every role with an active instance, member or
    temporary, folded or not; `total` counts member roles only, folded or not.
 
-R13 (A.15) tree order, over the listed entry set (§R13):
-
-1. Listed set = every running session while any runs, else the single
-   last-active session (§R13). `root()` is not consulted.
-2. For each listed session walk `parentID` upward with a visited set: count a
-   step when the id is listed, keep walking through unlisted ones. The first
-   listed id is its tree parent; a revisit makes the session a root (depth 0).
-3. Roots are entries with no listed ancestor; a cycle's members are all roots.
-4. Siblings (roots included) sort by `time.created` ascending, missing last,
-   ties on session id ascending.
-5. Emit depth-first pre-order: a root, then its sorted children, recursively.
-6. Emit whole 2-line entries until the next would exceed the 6-line body;
-   that entry and every later one fold. `more` counts folded sessions.
 
 ## 5. Model resolution order
 
@@ -1910,10 +1767,10 @@ so only where a role label clips and how far it pads move; no ref, label,
 comparison operand or instance field changes. R9's picker keeps its
 fixed budgets (`PICKER_MODEL_CELLS` 96, `PICKER_AGENT_CELLS` 24; C24, C28) and
 is independent of the sidebar width; R10's palette commands are unchanged.
-R13 (A.15) adds no resolution step either: its entries print
-`resolvedShort(modelRef(session, sources))`, the same helper and the same
-short label as C35, and its last-active choice reads only timestamps, never a
-model.
+R14 (A.16) adds no resolution step either: it changes which sessions reach
+the instance rows, never how a model is resolved. R8 still walks ancestor
+sessions by `parentID` with no project filter, because a child's ancestors
+are its own resolution chain.
 
 ## 6. Contract numbers
 
@@ -1923,7 +1780,8 @@ which counts as one cell. Values are exact, not shapes; a fixture that
 asserts only width or "contains" does not satisfy R12.
 
 C37–C53 are A.11/A.12's dynamic-width numbers. C54–C62 are A.15's Active
-Sessions numbers; no existing number moved. A.14 retunes the role-only
+Sessions numbers, retired at A.16: they are listed after the table and never
+reused. A.14 retunes the role-only
 numbers: C8 `ROLE_FIXED_CELLS` 19 → 13, C38 `ROLE_REST_FIXED_CELLS` 10 → 4,
 C48 rewritten for `rest = W − 4`, and C50's field follows C48; `ROLE_BAR_GAP_CELLS`
 is deleted and C15 becomes the instance separator rule only. C7, C21, C33,
@@ -1940,9 +1798,7 @@ rewritten as the omitted-model absorption rule with the path-invariant budget
 value and gains the A.13 branch sentence.
 A row string quoted by C2 or C5–C36 is a **fallback-path** fixture unless its row
 says otherwise: the column arithmetic is path-independent, only the field
-sizes and the text inside them move (§1.1, §1.2, §1.4). C54–C62 quote Active
-Sessions lines, not team rows: each quoted line is exactly `W` cells, and the
-row states its `W`.
+sizes and the text inside them move (§1.1, §1.2, §1.4).
 
 | # | Constant | Value | Field | Fits fixture | Does-not-fit fixture | Req |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -2000,15 +1856,27 @@ row states its `W`.
 | C51 | rung-1 layout read (renderer tree) | host-side rule, injected into the pure layer as `layoutCells`, plus `boxCells` (both projected from **one** read of `A.width`) and `rowsCells` (a **separate** getter read of `P.width` in the same pass): `P` = the full-mode panel's outer `<text>` renderable (captured by `ref`), `A = P.parent`; authoritative iff `P` and `A` exist, `A !== renderer.root`, `Number.isFinite(A.width)`, `A.width > 0`, and `A.width > P.width` (strict); value = `A.width`. Otherwise `undefined`. Read per pass, never stored as a width; a throw is caught and yields `undefined`, never a toast | `metrics.layoutCells` and `boxCells` are one read of the ancestor's width; `metrics.rowsCells` is the panel node's own width, read separately (never `A.width`) | `A.width 40`, `P.width 35` → 40; `A.width 36`, `P.width 35` → 36 (the one-cell strict edge); `A.width 40` while a resolution reading would have said 35 → rung 1 wins with 40 | `A.width 35`, `P.width 35` → `undefined` (equality is not authority; it is C53's stable box, which keeps the recorded width only against a valid record); `A.width 30`, `P.width 35` → `undefined` (rows overflow the slot box → rung 2/3 read the pane); `A === renderer.root` → `undefined`; node unmounted (compact mode, closed sidebar, first pass) → `undefined`; non-finite or `<= 0` ancestor width → `undefined`; a throwing `width`/`parent` getter → `undefined`; `rowsCells` set from `A.width` → equality always true and T24's equality-without-record case fails | R5 |
 | C52 | `runtimeCellPx` | `resolutionWidth / rendererColumns`, using `PixelResolution.width` (device px, `renderer.resolution`) and `CliRenderer.width` (terminal columns); defined iff both are finite and `> 0` | device pixels per terminal cell, the rung-2 divisor | 1600 px / 200 columns → 8 → 280 CSS px → 35 cells; 1000 / 120 → 8.333… → 250 px → 30 cells | `resolution === null` (terminal reports no pixel-resolution escape) → `undefined`; `rendererColumns 0` → `undefined`; `resolutionWidth 0` → `undefined`; `rendererColumns NaN` → `undefined` | R5 |
 | C53 | stable-box dampener | `stable = gates && boxCells === rowsCells && lastAccepted !== undefined && lastAccepted === rowsCells` (the `gates` are C46's); when stable (and rung 1 is not strictly wider) `rowWidth` keeps `W = clamp(lastAccepted)`, reports `rung 1`, and returns `accepted = lastAccepted`; every other outcome returns `accepted = undefined`, which clears the record. The record is written only by a strict rung-1 win (`accepted = W`), lives in the TUI for one activation, is never persisted, never a signal, and is revalidated against the rows' width before use | the `lastAccepted` record (one number), and the absence of a rung-1 ↔ rung-2 cycle | declared 40, two passes: pass 1 rows 35, box 40, `lastAccepted undefined` → rung 1, `W 40, accepted 40`; pass 2 rows 40, box 40, `lastAccepted 40` → stable, `W 40, accepted 40` (same result, no rung-2 consult) | rows 40, box 40, `lastAccepted 35` (stale: not the rows' width) → not stable → rung 2's value, `accepted undefined`; rows 35, box 30 (shrink) with `lastAccepted 40` → not stable → rung 2, record cleared; rows 40, box 40, `lastAccepted undefined` (a fallback-path pass invented no record) → not stable → rung 2; probe gates fail → no stable box | R5 |
-| C54 | `SESSIONS_BODY_MAX_LINES` | 6 | Active Sessions body lines (entry lines only; title and `+N more` excluded) | 3 running root sessions created 10/20/30, W 35 → 3 entries = 6 lines, `more = 0`, title line `"Active Sessions 3"` + 18 spaces (35) | 4 running roots created 10/20/30/40 → 3 entries (6 lines), `more = 1`, `"+1 more"` + 28 spaces, title line `"Active Sessions 4"` + 18 spaces; the 40 session has no entry; a 4-entry body (8 lines) fails | R13 |
-| C55 | `SESSIONS_ENTRY_LINES` | 2 | lines per entry: one title line + one `└` model line; an entry is emitted whole or not at all | 1 entry at W 35, title `Root`, model `Go/Kimi K3.1 Pro` → `"Root                               "` (35) and `"└ Go/Kimi K3.1 Pro                 "` (35) | with 4 running roots the 4th entry folds whole: no 7th line, no dangling title without its model line, no model line without its title; `more = 1` | R13 |
-| C56 | `SESSIONS_INDENT_CELLS` | 2 | cells added per nesting level to both lines of an entry | W 35, depth 1, title `Inspect modules`, model `Go/Grok 4.7` → title line `"  Inspect modules"` + 18 spaces (35), model line `"  └ Go/Grok 4.7"` + 20 spaces (35) | depth 2 → 4 spaces: `"    Inspect modules"` + 16; a 1-cell-per-level rule gives 2 spaces at depth 2 and fails; depth 1 with 1 cell gives `" Inspect modules"` | R13 |
-| C57 | `SESSIONS_MODEL_PREFIX_CELLS` | 2 | the `└` glyph (1 cell) plus one space before the model field on an entry's second line | W 35, depth 0, model `Go/Grok 4.7` → `"└ Go/Grok 4.7"` + 22 spaces = 35 (model field 33) | W 19, depth 5: indent 10, model field 7 → `"          └ Go/Gro…"` (19); a 1-cell prefix gives `"          └Go/Grok…"` (19 cells); a 3-cell prefix leaves a 6-cell field rendering `Go/Gr…` | R13 |
-| C58 | `SESSIONS_MAX_INDENT_LEVELS` | 5 | depth cap: `sessionIndent(depth) = min(depth, 5) × SESSIONS_INDENT_CELLS`, at most 10 cells | synthetic `sessionIndent(5)` at W 19: indent 10 → title field 9, model field 7, model line `"          └ Go/Gro…"` (19) | `sessionIndent(6)` at W 19: the same 10-cell indent and the same line, never a 12-cell indent. Guard fixture: the 6-line body emits at most 3 entries, whose pre-order depth is at most 2, so no rendered row reaches the cap; a fixture expecting 12 fails | R13 |
-| C59 | `SESSIONS_TITLE_PREFIX` | `Active Sessions` | title text before the count (running state) or before C60 (fallback state) | 1 running → `"Active Sessions 1"` + 18 spaces (35); 12 running → `"Active Sessions 12"` + 17 spaces | count 0 never renders: `Active Sessions 0` fails because no running state has 0 and the fallback uses C60; W 19: count 999 → `"Active Sessions 999"` exactly 19, count 1000 → `"Active Sessions 10…"` (19) | R13 |
-| C60 | `SESSIONS_LAST_ACTIVE_SUFFIX` | ` · last active` (U+00B7, 14 cells) | suffix of the fallback-state title after C59 | W 35 → `"Active Sessions · last active"` + 6 spaces (29 + 6); W 29 → the same string with no pad | W 28 → `"Active Sessions · last acti…"` (28); W 19 → `"Active Sessions · …"` (19) | R13 |
-| C61 | `SESSIONS_MORE_TEXT` | `+${n} more` | overflow line text, muted and padded to W; `n` = folded sessions | 4 running roots, cap 6 → `"+1 more"` + 28 spaces (35) | the same case folds 2 body lines but reads `+1 more`: a line count gives `+2 more` and fails; the team suffix is a different field: `"+1 more · /subagents"` fails; W 19 → `"+1 more"` + 12 spaces | R13 |
-| C62 | `SESSIONS_UNAVAILABLE_TEXT` | `active sessions unavailable` (27 cells) | R11 fallback line when the section throws and has no last good view; muted and padded to W | W 35 → `"active sessions unavailable"` (27) + 8 spaces | the team fallback `subagent status unavailable` is a different field and fails the pin; W 19 → `"active sessions un…"` (19); a fixture that renders a title before the fallback fails | R11, R13 |
+
+### Retired contract numbers (A.16)
+
+Retired with R13 by human decision A.16: the numbers are not reused, and the
+constants and functions are deleted from the code. They are kept here for
+traceability only.
+
+| # | Constant | Retired value | Former field |
+| --- | --- | --- | --- |
+| C54 | `SESSIONS_BODY_MAX_LINES` | 6 | Active Sessions body lines |
+| C55 | `SESSIONS_ENTRY_LINES` | 2 | lines per entry |
+| C56 | `SESSIONS_INDENT_CELLS` | 2 | indent cells per nesting level |
+| C57 | `SESSIONS_MODEL_PREFIX_CELLS` | 2 | `└` plus space before the model field |
+| C58 | `SESSIONS_MAX_INDENT_LEVELS` | 5 | depth cap |
+| C59 | `SESSIONS_TITLE_PREFIX` | `Active Sessions` | title text before the count |
+| C60 | `SESSIONS_LAST_ACTIVE_SUFFIX` | ` · last active` | fallback title suffix |
+| C61 | `SESSIONS_MORE_TEXT` | `+${n} more` | overflow text |
+| C62 | `SESSIONS_UNAVAILABLE_TEXT` | `active sessions unavailable` | section R11 fallback line |
+
+Scenarios T38–T45 are retired with the same decision; their numbers are not
+reused either.
 
 C32 is a set-membership boundary, not a width. The fits side is "the list has
 at least one id outside the set"; the does-not-fit side is "every id is in the
@@ -2118,31 +1986,9 @@ One constant, one meaning, checked at the places the numbers collide:
   in C46. Rung 2's divisor is `runtimeCellPx` (C52), derived per pass from the
   renderer, and the two divisors never substitute for each other: the option
   is read by rung 3, the renderer by rung 2.
-- `SESSIONS_BODY_MAX_LINES` (6, C54) is not `BODY_MAX_LINES` (10, C1): two
-  sections, two body caps, and a role/instance line and a session entry line
-  are different fields. Neither cap counts a title or an overflow line.
-- `SESSIONS_ENTRY_LINES` (2, C55), `SESSIONS_INDENT_CELLS` (2, C56) and
-  `SESSIONS_MODEL_PREFIX_CELLS` (2, C57) are three fields that coincide at 2:
-  a line count per entry, the per-level indent and the `└` plus space before
-  the model field. `SESSIONS_ENTRY_LINES` is not an entry cap and not
-  `SESSIONS_BODY_MAX_LINES`; the 3-entry capacity is derived from the two
-  constants, never a third constant. The two cell widths neither serve each
-  other nor replace or reuse `INSTANCE_INDENT_CELLS` (3), which belongs to a
-  team instance row.
-- `SESSIONS_MAX_INDENT_LEVELS` (5, C58) is a nesting-level count: it is not
-  `BAR_CELLS` or `FILL_MAX_BOXES` (both 5 by construction), and it is not a
-  width. `SESSIONS_INDENT_CELLS` is the width it multiplies.
-- `SESSIONS_TITLE_PREFIX` (C59) and `SESSIONS_LAST_ACTIVE_SUFFIX` (C60) are two
-  title fields. The `·` they share with the team overflow line (U+00B7) is a
-  glyph, not a constant reused for a second field: each line owns its own
-  text.
-- `SESSIONS_MORE_TEXT` (C61) is not the team overflow line: it has no
-  ` · /subagents` suffix and its `n` counts folded sessions, never folded
-  lines. `SESSIONS_UNAVAILABLE_TEXT` (C62) is not the team fallback
-  `subagent status unavailable`: two sections, two fallback fields.
-- No new width constant exists for R13: its `W` is the team panel's adopted
-  width (C47) and its fields are derived from it with C56–C58. `MIN_ROW_CELLS`
-  stays the floor owned by §1.4.
+- C54–C62 are retired (A.16) and take no part in these checks. `activeProjectID`
+  owns no constant: it is a resolution rule over host ids and paths, not a
+  width or a count. `MIN_ROW_CELLS` stays the floor owned by §1.4.
 
 A.11 fixture contract. Each of C37–C50 carries a fits and a does-not-fit
 fixture in its row, and every A.11 row string is pinned through `panel()` with
@@ -2217,20 +2063,24 @@ and T19 are instance-only and unchanged), T21's role-head lengths, T32–T37,
 and every C-row role string listed in the A.14 revision note are rewritten.
 No instance string, C35/C36 and no A.13 absorption row moves.
 
-A.15 fixture contract. Active Sessions lines are pinned through
-`sessionsPanel()` (pure) and are not team rows: every quoted line is exactly
-`W` cells, including the title and the `+N more` line, and every fixture
-states its `W` and its entry state (running or last active). The boundary set:
-the 6-line body at 3 and 4 entries (C54), whole-entry folding (C55), depth 1/2
-indent (C56), the 2-cell model prefix at W 19 (C57), the depth cap as a
-synthetic guard (C58), the count clip at W 19 for 999/1000 (C59), the fallback
-title at W 29/28/19 (C60), `+1 more` counting sessions not lines (C61), the R11
-fallback text (C62), and the R13 project filter and archived exclusion (T44,
-T45: a same-project session fits, another project's session and any archived
-session do not). T38–T43 pin the tree order, the nearest-listed-
-ancestor walk, cycle breaking, the width arithmetic at W 19, the last-active
-choice and the section's visibility; T44–T45 pin project resolution and the
-archived rule.
+A.16 fixture contract. The project-wide scope changes which sessions reach
+the panel, not any row arithmetic: every C1–C53 value and every quoted row
+string stays byte-identical. A fixture that expects instance rows carries
+`projectID: p1` on its sessions and resolves the project (a `viewedSessionID`
+of one of them, or `locationDirectory` plus `projects`), unless the fixture is
+about the unresolved case; a session without a matching project is out of
+scope and must not be expected as a row. This convention applies to every
+pre-A.16 scenario that constructs instances (S1–S12, T1–T37): no quoted string
+changes, because the scope filter only decides which sessions reach the
+already-pinned row builders. The boundary set is pinned by T46–T54: a child of
+another tab of the active project is in and another project's session is out
+(T46), an archived session is out even at `time.archived = 0` (T47), a parent
+session never gets a row (T48), the active project id resolution and the
+unresolved case (T49: no instances, no picker rows), a grace instance from
+another tab keeps its row (T50), the 10-line overflow runs over instances
+spread across tabs (T51), compact counts project-wide (T52), and the picker
+lists the project-wide running set (T53). T54 pins the temporary built-in row
+that another tab materialises.
 
 Fixtures for C1 that pin the section-stop rule (R7, §4, F5). Width 35;
 sections built from roles and instances as stated.- Stop rule (discriminating): role `A` with 7 instances (8 body lines), then
@@ -2377,7 +2227,8 @@ Additional exact-value fixtures that carry no number:
 
 Each scenario is a full `panel()` pass at width 35 with no overflow unless
 stated. `S` is the member snapshot; `A` is the live agent list; `sessions`
-are in the viewed tab. A.14 widens every role head to `W` cells (fallback:
+are child sessions of the active project (R14: every tab; the A.16 fixture
+contract's project resolution applies). A.14 widens every role head to `W` cells (fallback:
 name 9 + model `W−13`, no separator or boxes); the role rows below are named
 by their number+name prefix, as before, and no byte-for-byte role head was
 quoted in S1–S12. Every S instance string is unchanged.
@@ -2903,100 +2754,138 @@ whose display name is `explore`); `explore` itself is in `BUILTIN_AGENT_IDS`
   the instance row's bar ends at the same column 35 as the role field, but its
   last text cell is column 30.
 
-### A.15 Active Sessions scenarios (exact values)
+### A.16 project-wide scope scenarios (exact values)
 
-W 35 unless stated. Every line is exactly `W` cells, title and overflow
-included; a model label names its entry. `sessionsPanel()` is called with the
-same `Sources` and `W` as `panel()`.
+W 35 and the fallback path (`dynamic = false`) unless stated. `members` is a
+charter snapshot; every session carries `projectID` and every scenario states
+its project resolution. Instance heads are the already-pinned W 35 strings;
+boxes are `"▓▓▓░░"` at 50 tokens/sec unless a row says otherwise. T38–T45 are
+retired with R13 (§6) and their numbers are not reused.
 
-- **T38 — running tree, pre-order, whole-entry fold.** Running: `R` root
-  created 10 (title `Root`, model `Go/Kimi K3.1 Pro`), `B` child of `R`
-  created 20 (title `Beta`, model `Go/Grok 4.7`), `A` child of `R` created 30
-  (title `Alpha`, same model), `G` child of `A` created 40 (title `Gamma`).
-  Pre-order is `R`, `B`, `A`, `G`; the 6-line cap keeps the first three, so
-  `G` folds. Title line `"Active Sessions 4"` + 18 spaces. Lines:
-  `"Root                               "`,
-  `"└ Go/Kimi K3.1 Pro                 "` (2 + 16 + 17),
-  `"  Beta                             "` (2 + 4 + 29),
-  `"  └ Go/Grok 4.7                    "` (2 + 2 + 11 + 20),
-  `"  Alpha                            "` (2 + 5 + 28),
-  `"  └ Go/Grok 4.7                    "`, then `"+1 more"` + 28 spaces. The
-  sibling order `B` before `A` is `time.created` ascending; an implementation
-  that follows the host list order emits `A` before `B` and fails.
-- **T39 — nearest listed ancestor.** Running: `R` root created 10 (title
-  `Root`), `G` created 40 (title `Gamma`), child of `A`, where `A` is a child
-  of `R` and is idle (not listed). Entries: `R` at depth 0, `G` at depth 1:
-  the `G` title line is `"  Gamma                            "` (2 + 5 + 28), not a 4-space
-  indent. A walk that counts every ancestor gives depth 2 and fails.
-- **T40 — parent cycle.** Running: `a` created 20, parent `b`, title `Alpha`;
-  `b` created 10, parent `a`, title `Beta`. Both are roots at depth 0 and both
-  emit once, roots ordered by creation: `"Beta                               "` then
-  `"Alpha                              "`, each followed by its `└` model line. Title line
-  `"Active Sessions 2"` + 18 spaces. A tree that nests one under the other
-  recurses or drops one and fails.
-- **T41 — width arithmetic at the 19-cell floor.** W 19, running chain `R`
-  created 10 (title `Root`), `C1` 20 (title `Child`), `C2` 30 (title
-  `Grand`), each model `Go/Grok 4.7`. Depths 0/1/2 give indents 0/2/4, model
-  fields 17/15/13 and title fields 19/17/15. Title line
-  `"Active Sessions 3"` + 2 spaces; lines `"Root               "`,
-  `"└ Go/Grok 4.7      "` (2 + 11 + 6), `"  Child            "` (2 + 5 + 12),
-  `"  └ Go/Grok 4.7    "` (2 + 2 + 11 + 4), `"    Grand          "` (4 + 5 + 10),
-  `"    └ Go/Grok 4.7  "` (4 + 2 + 11 + 2).
-- **T42 — last-active fallback.** No session running. Sessions: `s1` updated
-  100; `s2` updated 200; `s3` no updated, created 300; `s4` id `a`, updated
-  300; `s5` id `z`, updated 300. The greatest rank is 300 and the id tie-break
-  picks `s4`: title line `"Active Sessions · last active"` + 6 spaces, one
-  muted entry at depth 0. With only `s3` the `created` fallback picks it; with
-  every timestamp missing the smallest id wins; with an empty list
-  `sessionsPanel()` returns `undefined` and no line renders.
-- **T43 — visibility.** `sessions: false` renders no Active Sessions line (the
-  team panel is unchanged); compact renders only `sub N`, even with running
-  sessions; a member set with `total = 0` and one running session renders no
-  team panel but still renders the Active Sessions title and entry
-  (independent visibility); in `prompt.footer` there is no probe, so `W` is
-  the configured width raised to 19 and the lines equal the fallback path at
-  that `W`.
-- **T44 — project filter (R13, F42).** W 35, active project `p1`. Sessions:
-  `x` root, `projectID` `p2`, running, created 10, title `Other`, model
-  `Go/Grok 4.7`; `y` root, `projectID` `p1`, idle, updated 100, title `Mine`,
-  model `Go/Kimi K3.1 Pro`. Expected: `x` is dropped before the running set,
-  so no project session runs and the fallback picks `y`: title line
-  `"Active Sessions · last active"` + 6 spaces (35), then
-  `"Mine                               "` (35) and
-  `"└ Go/Kimi K3.1 Pro                 "` (35), both muted. A list without the
-  filter counts `x` as running and renders `"Active Sessions 1"` + 18 spaces
-  with `x`'s entry, so the fallback title discriminates. Fits side: add a
-  running `z` of `p1` (created 20), and the title is `"Active Sessions 1"` +
-  18 spaces with only `z` listed: `x` is still absent and the count is 1, not
-  2. Resolution side: with no viewed session, location
-  `D:\work\app\packages\ui` against projects
-  `[{id p1, canonical D:\work\app}, {id p2, canonical D:\work\other}]` gives
-  `p1` by longest path-boundary prefix; location `D:\work\other` gives `p2`
-  by exact match; location `D:\elsewhere` resolves `undefined`, and the
-  section is hidden even while `x` runs (an undefined id never widens to
-  every session). Path boundary: with the same projects, location
-  `D:\work\application` resolves `undefined`, not `p1` (a naive
-  `startsWith(canonical)` would pick `p1`). Longest prefix: projects
-  `[{id p3, canonical D:\work}, {id p1, canonical D:\work\app}]` with location
-  `D:\work\app\packages\ui` resolve `p1`, not `p3` (a first-match or
-  shortest-prefix walk would pick `p3`). A viewed session of `p1` wins over a
-  location that maps to `p2`. Stale viewed session: a viewed id that
-  `sources.sessions.get` does not resolve falls through to location
-  resolution (location `D:\work\other` with the projects above gives `p2`,
-  not `undefined`), instead of hiding the section.
-- **T45 — archived exclusion (R13).** W 35, project `p1`, nothing running.
-  Sessions: `a` root, updated 200, `time.archived` 0, title `Old`, model
-  `Go/Grok 4.7`; `b` root, updated 100, no `archived`, title `Live`, model
-  `Go/Kimi K3.1 Pro`. Expected: `a` is dropped (`archived` is set even at 0: a
-  truthiness check keeps it), so the fallback picks `b`: title line
-  `"Active Sessions · last active"` + 6 spaces (35), then
-  `"Live                               "` (35) and
-  `"└ Go/Kimi K3.1 Pro                 "` (35), both muted. Does not fit:
-  with only `a` the section is hidden (`sessionsPanel()` returns
-  `undefined`), never a fallback entry; and with `a` running plus `b` idle,
-  `a` is still dropped, so the title is the fallback title, not
-  `"Active Sessions 1"`. Fits side: `b` alone still renders the fallback
-  entry, so the filter removes only archived sessions.
+- **T46 — another tab of the same project is in; another project is out.**
+  Charter `[coder]`, `coder.model = "Go/Kimi K3.1 Pro"`,
+  `viewedSessionID = "a"`. Sessions: `R1` root p1 created 10; `a` child of
+  `R1`, p1, agent `coder`, running, created 20, title `Inspect modules`,
+  50 tps; `R2` root p1 created 30; `b` child of `R2`, p1, `coder`, running,
+  created 40, title `Audit`, 50 tps; `R3` root p2 created 45; `x` child of
+  `R3`, p2, `coder`, running, created 50, title `Other`, 50 tps. Expected:
+  `working 1`, `total 1`, `more 0`, rows
+  `" 1.coder     Go/Kimi K3.1 Pro      "` (35, no boxes),
+  `" ├ Inspect modules            "` + `"▓▓▓░░"`,
+  `" └ Audit                      "` + `"▓▓▓░░"` (both 30-cell heads; model
+  cells omitted, R8 step 2 equals the baseline). Does not fit: a tab scope
+  (the `R1` family) emits only `a`, and because it is then the last instance
+  its glyph is `└`, so the pinned `├` fails; no project filter adds `x` as a
+  third instance ordered after `b` by `created` (title `Other` present).
+- **T47 — archived is out, even at `time.archived = 0`.** Same role setup,
+  `viewedSessionID = "a"`. Sessions: `R1` root p1; `a` child of `R1`, p1,
+  `coder`, running, created 10, title `Audit`, 50 tps; `z` child of `R1`,
+  p1, `coder`, running, created 5, title `Gone`,
+  `time: { created: 5, archived: 0 }`. Expected: one instance,
+  `" └ Audit                      "` + `"▓▓▓░░"`; `working 1`. Does not fit:
+  a truthiness check (`if (time.archived)`) keeps `z` because `0` is falsy,
+  giving two rows with `" ├ Gone"` + 23 spaces first. Boundary other
+  side: with only `z` in the list, `locationDirectory = "D:\work\app"` and
+  projects `[{ id: "p1", canonical: "D:\work\app" }]` (project resolved from
+  the location, not from the archived session) the panel is the idle role
+  `" 1.coder     Go/Kimi K3.1 Pro      "`, `working 0`, title
+  `Project Team Members 0/1`.
+- **T48 — a parent session never gets a row.** Charter `[coder]`,
+  `viewedSessionID = "R1"` (resolution reads any session, parent included).
+  Sessions: `R1` root p1, agent `coder`, running, created 10, title
+  `Root task`; `a` child of `R1`, p1, `coder`, running, created 20, title
+  `Audit`, 50 tps. Expected: rows are the role plus
+  `" └ Audit                      "` + `"▓▓▓░░"`; `working 1`. Does not fit: a
+  scope without the `parentID` check emits `" ├ Root task"` + 18 spaces
+  first (30 cells) and `rows.length` is 3 instead of 2.
+- **T49 — active project id, both sides, and the unresolved case.** Charter
+  `[coder]`, `coder.model = "Go/Kimi K3.1 Pro"`. Sessions: `a` child of `R1`,
+  p1, agent `coder`, running, created 10, title `Audit`, 50 tps; `y` child of
+  `R2`, p2, agent `coder`, running, created 20, title `Other`, 50 tps.
+  Projects `[{ id: "p1", canonical: "D:\work\app" },
+  { id: "p2", canonical: "D:\work\other" }]` unless stated.
+  - Viewed session wins: `viewedSessionID = "a"`, location
+    `D:\work\other` → p1, row `" └ Audit                      "`.
+  - Longest path-boundary prefix: no viewed id, location
+    `D:\work\app\packages\ui` → p1, the same row.
+  - Exact match: no viewed id, location `D:\work\other` → p2, row
+    `" └ Other                      "` + boxes.
+  - Path boundary: no viewed id, location `D:\work\application` →
+    `undefined`: no instances, rows are
+    `" 1.coder     Go/Kimi K3.1 Pro      "` only, `working 0`, title
+    `Project Team Members 0/1`. A naive `startsWith` picks p1 and fails.
+  - Unresolved never widens: no viewed id, location `D:\elsewhere` → the
+    same idle panel while both sessions run; `collect(sources)` is `[]` and
+    the picker shows its "No subagent is running." alert.
+  - Stale viewed id falls through: `viewedSessionID = "ghost"` (not
+    resolvable), location `D:\work\other` → p2, the `Other` row.
+  - Longest prefix, not first: projects
+    `[{ id: "p3", canonical: "D:\work" },
+    { id: "p1", canonical: "D:\work\app" }]`, location
+    `D:\work\app\packages\ui` → p1, the `Audit` row (p3 has no session, so
+    a first-match walk shows no instance).
+- **T50 — a grace instance from another tab.** Charter `[coder]`,
+  `coder.model = "Go/Kimi K3.1 Pro"`, `viewedSessionID = "a"`. Sessions:
+  `R1` root p1; `a` child of `R1`, p1,
+  `coder`, running, created 10, title `Work`, 50 tps; `R2` root p1 created
+  15; `g` child of `R2`, p1, `coder`, not running, `outcome: "failed"`,
+  created 20, `time.updated = T`, title `Broken`; `R3` root p2; `h` child of
+  `R3`, p2, `coder`, failed, created 30, `time.updated = T`, title `Foreign`.
+  At `now = T + 29 999`: `working 1`, rows
+  `" 1.coder     Go/Kimi K3.1 Pro      "`,
+  `" ├ Work"` + 23 spaces + `"▓▓▓░░"`,
+  `" └ Broken"` + 21 spaces + `"░░░░░"` with `state grace` and the
+  warning text colour; the R4 ticker runs. At `now = T + 30 000`: `g` folds,
+  `" └ Work"` + 23 spaces remains. Does not fit: a tab scope has
+  no `g` at all, and no project filter adds `h` (a second grace row).
+- **T51 — overflow with instances spread over tabs.** Charter
+  `[coder, designer]`, `coder.model = "Go/Kimi K3.1 Pro"`,
+  `designer.model = "Go/Kimi"`, `viewedSessionID = "A1"`. Two tabs `R1` and
+  `R2` of p1; running coder children `A1` created 10 (`R1`), `A2` 20 (`R2`),
+  `A3` 30 (`R1`), `A4` 40 (`R2`), `A5` 50 (`R1`), titles `A1`–`A5`; running
+  designer children `B1` 15 (`R1`), `B2` 25 (`R2`), `B3` 35 (`R1`), `B4` 45
+  (`R2`), titles `B1`–`B4`. Expected: `working 2`, `total 2`, title
+  `Project Team Members 2/2`; coder (oldest 10) before designer (15); the
+  coder section is 6 lines and fits, the designer section is 5 and
+  6 + 5 > 10, so it folds whole: `more 5`, rows are the coder role
+  `" 1.coder     Go/Kimi K3.1 Pro      "` then `" ├ A1"`, `" ├ A2"`,
+  `" ├ A3"`, `" ├ A4"`, `" └ A5"`, each followed by 25 spaces (30-cell heads;
+  model cells omitted); overflow line `+5 more · /subagents`. Does not fit: a
+  tab-grouped order lists `A1 A3 A5 A2 A4`; a per-tab scope leaves 4 + 3
+  lines, `more 0`, and half the instances missing.
+- **T52 — compact counts project-wide.** Charter `[coder]`, project p1,
+  `viewedSessionID = "a1"`. Running children: `a1`, `a2` (tab `R1`), `b1`
+  (tab `R2`), all p1; `x1` in p2; `z` in p1 with `time.archived = 0`.
+  Expected: `collect(sources).map(r => r.sessionID)` equals exactly
+  `["a1", "a2", "b1"]` in host order, so compact renders `sub 3` (`total = 1`,
+  so the line renders). Does not fit: tab scope gives `sub 2`; no project
+  filter gives `sub 5` (`x1`
+  and `z` included); project filter without the archived exclusion gives
+  `sub 4`; an unresolved project gives `sub 0`.
+- **T53 — the picker lists the project-wide running set.** Same sources as
+  T52 plus `h1`, a running child of `R2` in p1 whose agent is the non-member
+  custom `helper`. Expected: `collect(sources).map(r => r.sessionID)` equals
+  `["a1", "a2", "b1", "h1"]` in host order; the picker shows all four, and
+  every instance the panel shows (`a1`, `a2`, `b1` under coder) is among them.
+  `filterRows(rows, "helper").map(r => r.sessionID)` equals `["h1"]`, and a
+  filter on `Other`
+  (x1's title) returns nothing. Does not fit: no project scope lists `x1`
+  too; tab scope drops `b1` and `h1`; a member filter drops `h1`, which R9's
+  no-member-filter rule keeps.
+- **T54 — a temporary built-in row materialised by another tab.** Charter
+  snapshot `[coder]` with `coder.model = "Go/Kimi K3.1 Pro"`; live `general`
+  visible builtin with model `Go/Grok 4.7`; `viewedSessionID = "R1"`
+  (resolves p1). Sessions: `R1` root p1; `R2` root p1; `g` child of `R2`, p1,
+  agent `general`, running, created 10, title `Audit`, 50 tps. Expected: rows
+  `" 1.general   [built-in]            "` (35, no boxes),
+  `" └ Audit                      "` + `"▓▓▓░░"` (baseline = live definition
+  `Go/Grok 4.7`, instance resolves the same → omitted), then the idle
+  `" 2.coder     Go/Kimi K3.1 Pro      "` (35, no boxes); `working 1`,
+  `total 1`, title `Project Team Members 1/1`. Does not fit: the old tab
+  scope (viewed `R1`) never sees `g`, so no `general` row exists and the
+  title is `0/1`; a temporary row built without the project filter could also
+  be materialised by another project's session.
+
 
 ## 7. Known gaps
 
@@ -3010,12 +2899,15 @@ traceability, not as a task.
 - **G1 (R11)** — No guard around source reads, view building, or colour
   parsing. An exception inside `sources()` or `panel()` leaves the slot
   blank; no toast is shown. `src/tui.tsx` view memo and slot render.
-- **G2 (R3)** — When the slot provides no `sessionID`, `panel()` uses an
-  undefined scope and includes running children of every tab. R3 requires an
-  empty instance set when no tab is viewed (F11). `src/lib/collect.ts` scope
-  block.
-- **G3 (R9)** — The picker collects with `currentSessionID(context)`, so it
-  hides running subagents from other tabs. R9 has no tab scope.
+- **G2 (R3, R14)** — `panel()` scopes instances to the viewed tab's root
+  family (and, with no `sessionID`, includes running children of every tab
+  and every project). R14 requires child sessions of the active project,
+  across all tabs, archived excluded, and no instances when the project
+  cannot be resolved. `src/lib/collect.ts` scope block.
+- **G3 (R9, R14)** — The picker applies no project scope: `showDetails` calls
+  `collect(sources(context))`, so running children of every project are
+  listed. R14 requires the team panel's scope (the active project, archived
+  excluded), shared with the panel.
 - **G4 (R9)** — The `alt+o` action calls `dialog.clear()` after opening the
   session, which closes the picker; R9 requires it to stay open.
 - **G5 (R7)** — Grace-only sections are emitted after every active section
@@ -3200,17 +3092,15 @@ traceability, not as a task.
   rewritten T6/T9/T10/T11/T12/T13/T14 strings pin the behaviour on both
   paths; T28 is the short-title unchanged pin and T29 the shown-row
   regression pin.
-- **G26 (R13, A.15)** — The Active Sessions section is not implemented:
-  `panel()` builds only the team panel, `FullPanel` renders one `<text>`
-  section, and there is no `sessions` option. Required: add the pure
-  `sessionsPanel(sources, W, maxLines?)` (title, entry lines, `more`, state)
-  with the C54–C62 arithmetic and the `activeProjectID` project filter, plus
-  the archived exclusion; render the section after the team panel in the
-  same slot; add `sessions` to `Options` (`raw.sessions !== false`); guard it
-  independently, with its own last-good value and failure dedupe, so a throw
-  in it never discards the team view of the same pass (R11, C62). No new sync
-  (§2): the project and location reads are cache reads. Fixtures C54–C62 and
-  T38–T45 pin it.
+- **G26 (R13 → R14, A.16)** — The code still renders the removed Active
+  Sessions section: `sessionsPanel`, `sessionIndent`, `SessionsEntry`,
+  `SessionsView`, the second `<text>` block with its own guard and failure
+  dedupe, the `SESSIONS_*` constants and the `sessions` option read all exist
+  (the earlier text here said the section was not implemented; the code has
+  since implemented A.15, and A.16 now removes it). Required: delete them;
+  `activeProjectID` stays and now scopes the team panel's instances (R3). An
+  existing `sessions` key must be a no-op, never an error. Fixtures C54–C62
+  and T38–T45 are retired with them.
 - **G23 (R5, A.11) — closed in code; references refreshed.** The A.11 path is
   implemented: the probe is read inside the guarded memo (`src/tui.tsx:290-322`),
   `cellPx` is read with the C37 default (`resolveCellPx`,
@@ -3346,10 +3236,12 @@ F24 are listed with their source rather than as requests for an answer.
   `time.created`, and shows no grace row when both are missing. The code
   already implements this fallback (`src/lib/collect.ts:583`); only the
   Product wording is open. Confirm.
-- **F9 (R1 compact and R9 picker scope).** Neither requirement states a tab
-  scope for the compact count or the picker. The design scopes the compact
-  count like the panel (viewed tab) and makes the picker global (all running
-  subagents). Confirm.
+- **F9 (R1 compact and R9 picker scope) — settled by A.16.** Neither
+  requirement originally stated a tab scope for the compact count or the
+  picker. R14 now settles it: both use the team panel's project-wide scope
+  (child sessions of the active project, archived excluded). The earlier
+  design read (compact scoped to the viewed tab, picker global) is
+  superseded.
 - **F10 (R10 toggle visibility) — settled by the Product update.** R10 now
   reads "disabled (but still shown in the palette) when the config forces
   `compact`" (`docs/Product.md` R10). The design gates the toggle with
@@ -3357,10 +3249,10 @@ F24 are listed with their source rather than as requests for an answer.
   it, so a config that forces the mode — including `compact: false`, which
   pins full mode — leaves the palette entry visible-but-disabled. Design and
   Product agree; no answer needed.
-- **F11 (R3 no viewed session).** R3 scopes instance rows to "the tab
-  currently viewed", but does not say what the panel shows when no tab is
-  viewed. The design uses an empty instance set: no instance rows, every role
-  idle. It never falls back to "all tabs". Confirm.
+- **F11 (R3 no viewed session) — superseded by A.16.** The tab is no longer
+  a scope input. With no viewed session the active project id resolves from
+  the current location; only when that also fails is the instance set empty.
+  It still never falls back to "all tabs" or "all sessions".
 - **F12 (R4/R6 grace role boxes) — closed by A.14.** R6 gave role boxes only
   for working roles and idle roles; a grace-only role was neither. A.14 removes
   the role bar entirely, so a grace role row is text-warning only and the
@@ -3481,13 +3373,12 @@ F24 are listed with their source rather than as requests for an answer.
   `total > 0` visibility rule, so the panel hides and no temporary builtin row
   can render (the computed title would be `0/0`). Confirm, or say the panel
   must show a running temporary builtin even when `M = 0`.
-- **F28 (R2 exception vs R3 tab scope, A.8).** R2 says a builtin gets its
-  temporary row while "at least one child session is in flight"; R3 scopes
-  every instance row to the viewed tab. The design inherits R3's scope: only
-  an in-scope instance materialises the temporary row, so a builtin working
-  solely in another tab has no row here (and no idle builtin row). Confirm, or
-  say the temporary row must appear for an out-of-scope session with no
-  visible instance line.
+- **F28 (R2 exception vs R3 scope, A.8) — settled by A.16.** With R14's
+  project-wide scope, a builtin working in another tab of the same project
+  now does materialise its temporary row (T54); only a session of another
+  project stays out. The temporary row is still driven by an in-scope
+  instance, never shown idle, and never shown for an out-of-scope session
+  with no visible instance line.
 - **F29 (R3, A.10 unknown vs unknown) — settled by PM arbitration.** R3 says
   the model label renders "when the instance's resolved model differs from the
   role's own resolved model, or when the instance's model is unknown", then
@@ -3608,8 +3499,9 @@ F24 are listed with their source rather than as requests for an answer.
   instance-only separator/box rules and the `W`-cell role head are therefore
   the contract, not an added behaviour. No answer is needed; recorded so the
   check is traceable.
-- **F42 (R13 project scope) — settled by the R13 scope revision.** R13 says
-  "every session of the project", and the host exposes the fields needed to
+- **F42 (R14 project scope; introduced for R13) — settled by the R13 scope
+  revision, kept by A.16.** R14 scopes the team panel to the current
+  project, and the host exposes the fields needed to
   honour it: `SessionInfo` carries `projectID: ProjectID`, `location:
   LocationPublicRef` and `time.archived?: number` (`@opencode/client`
   generated `types.d.ts:2989-3015`), while `context.data.session.list()` takes
@@ -3620,10 +3512,10 @@ F24 are listed with their source rather than as requests for an answer.
   design therefore filters the host session list by
   `projectID === activeProjectID(sources)` and drops `time.archived`
   sessions; the active project id resolves from the viewed session, else from
-  the current location directory against the project canonicals (R13, §0).
+  the current location directory against the project canonicals (R3, §0).
   No host-scoped source is needed, and Product's "project" is the project id,
-  never the whole host list. Fixtures: T44 (project filter, both sides) and
-  T45 (archived exclusion, both sides).
+  never the whole host list. Fixtures: T46 (project filter, both sides), T47
+  (archived exclusion, both sides) and T49 (resolution, both sides).
 
 
 ## 9. Revision notes
@@ -4027,3 +3919,34 @@ F24 are listed with their source rather than as requests for an answer.
   and the no-sync paragraph), §3 (colour bullets), §4 (tree order), §5 (label
   sentence), §6 (intro, C54–C62, the one-constant-one-meaning bullets, the
   A.15 fixture contract, T38–T45), §7 (G26), and §8 (F42, now closed).
+- **A.16 project-wide team panel.** Human decision at the R14 level: the team
+  panel's instances are the child sessions of the active project, across
+  every tab, archived excluded; R14 replaces R3's viewed-tab scope, and the
+  Active Sessions section (R13) is removed with its `sessions` option, its
+  R11 guard and its constants. **Scope:** `activeProjectID(sources)` (kept
+  from R13: viewed session first, else the location directory against
+  `Project.canonical`, exact then longest path-boundary prefix, else
+  `undefined`) filters the host session list; `parentID` must be set and
+  `time.archived` unset. An undefined project id means no instances, never
+  every session. The tab is no longer a scope input and `session.root()` is
+  no longer read; the `sessionID` scope argument is removed from `panel()`
+  and `collect()`. **Everything downstream uses the same set:** role states,
+  the R4 grace window, `N`/`M`, R7 ordering and overflow, compact `sub N`,
+  and the `/subagents` picker (which keeps its no-member-filter rule, so it
+  contains every active (running) panel instance; grace rows stay
+  R9-excluded). **Removed:** the Active Sessions section
+  (`sessionsPanel`, `sessionIndent`, `SessionsEntry`, `SessionsView`, the
+  second render block, its independent guard and its failure dedupe), the
+  `sessions` option (an existing key is ignored, never an error), and
+  C54–C62, which are retired in §6 and never reused. T38–T45 are retired.
+  **New fixtures:** T46–T54 and the A.16 fixture contract. **Unchanged:**
+  every C1–C53 value, every team row string, R5 arithmetic, colours, the
+  10-line body, placement, A.8's snapshot, A.9's tag, A.10/A.13, the
+  A.11/A.12 ladder, R6's bands, glyphs and tones, R8's resolution, and G16's
+  sync gate. **Moved:** the header (R1–R14), the implementation split, §0
+  (R13 terms → active project id and in-scope session), R1 (compact scope,
+  height), R3 (scope rewrite, the resolution moved in), R9 (picker scope),
+  R11 (one guard), R12 (testable surface), the R13 stub, §2 (source rows and
+  the no-sync paragraph), §3, §4, §5, §6 (intro, C54–C62 retired, the
+  one-constant-one-meaning bullets, the A.16 fixture contract, T38–T54), §7
+  (G2, G3, G26), §8 (F9, F11, F28, F42), and this note.
