@@ -39,15 +39,25 @@ file).
   (Designer first, then Coder).
 - Reviewers produce findings only; revision loops back:
   - design finding → Designer revises `docs/design.md` (max 2 automatic
-    rounds, then the finding goes to the human for arbitration)
+    rounds)
   - code finding → Coder revises code/tests (same 2-round limit)
+- After 2 rounds the main agent arbitrates open findings without asking the
+  human:
+  - wording-only findings (phrasing, naming in prose, traceability notes,
+    typos) are accepted as-is and the work proceeds;
+  - a finding that changes behaviour or a contract number gets one more fix
+    round by its author, with no further review of that path, and then the
+    work proceeds;
+  - only direction or scope questions (what the product should do) go to
+    the human.
 
 ## Publishing
 
 Only the Project Manager runs `git` (commit, push, branch). The Coder and
 both reviewers never commit. A change is complete for commit when:
 
-1. the review of its path is clean (or its two arbitration rounds ended);
+1. the review of its path is clean, or the main agent arbitrated it after
+   two rounds;
 2. `README.md` reflects the behaviour, and `docs/Product.md` if a
    requirement moved;
 3. the PM bumped the `package.json` version when the change warrants it
