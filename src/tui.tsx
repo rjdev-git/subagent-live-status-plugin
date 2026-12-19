@@ -24,7 +24,6 @@ import {
   debugDumpPath,
   elapsed,
   filterRows,
-  isVisibleRole,
   memberSet,
   modelRef,
   panel,
@@ -177,7 +176,6 @@ function debugDump(data: Sources, path: string) {
     const sessions = (data.sessions.list() ?? [])
       .filter(
         (session) =>
-          session.parentID !== undefined &&
           projectID !== undefined &&
           session.projectID === projectID &&
           session.time?.archived === undefined,
@@ -255,14 +253,21 @@ async function resyncMessages(context: Context, sessionID: string, bump: () => v
   }
 }
 
-/** R3, §2: only a child session whose agent names a visible role is synced. */
+/**
+ * R3, §2, R15: a session syncs when its agent is a snapshot member role
+ * (resolved first, so a member outlives its live-list entry and its bar does
+ * not freeze at unknown) or any non-hidden agent of the live list. Parent and
+ * main-agent sessions are admitted exactly like children.
+ */
 function isVisibleChild(
+  members: MemberSet | undefined,
   agents: AgentInfo[] | undefined,
   session: { parentID?: string; agent?: string } | undefined,
 ): boolean {
-  if (!session?.parentID || !session.agent) return false
+  if (!session?.agent) return false
+  if (members?.roles.some((role) => role.id === session.agent)) return true
   const agent = agents?.find((entry) => entry.id === session.agent)
-  return agent !== undefined && isVisibleRole(agent)
+  return agent !== undefined && !agent.hidden
 }
 
 /**
@@ -741,25 +746,26 @@ export default Plugin.define({
     // subscribe, so the renderer's resize event is the terminal trigger.
     context.renderer.on("resize", bump)
     const stops = WATCHED_EVENTS.map((type) => context.data.on(type, bump))
-    // New child sessions and executions of a visible role load their usage so
-    // the bars have data to read (G16, section 2). Root and unknown-agent
-    // sessions never reach the data layer here.
+    // New sessions and executions of an attributable agent load their usage
+    // so the bars have data to read (G16, section 2). Parent and main-agent
+    // sessions sync too (R15); unattributable sessions never reach the data
+    // layer here.
     const syncStops = [
       context.data.on("session.created", (event) => {
-        if (!isVisibleChild(sources(context).agents, event.data)) return
+        if (!isVisibleChild(members(), sources(context).agents, event.data)) return
         void syncSession(context, event.data.sessionID, bump)
       }),
       context.data.on("session.execution.started", (event) => {
         const session = context.data.session.get(event.data.sessionID)
-        if (!isVisibleChild(sources(context).agents, session)) return
+        if (!isVisibleChild(members(), sources(context).agents, session)) return
         void syncSession(context, event.data.sessionID, bump)
       }),
       // A step ending finalises `tokens.output`, so the speed bar's data is
       // stale until the instance's messages are re-read. Same gate as above:
-      // root and unknown-agent sessions never reach the data layer (G16).
+      // unattributable sessions never reach the data layer (G16).
       context.data.on("session.step.ended", (event) => {
         const session = context.data.session.get(event.data.sessionID)
-        if (!isVisibleChild(sources(context).agents, session)) return
+        if (!isVisibleChild(members(), sources(context).agents, session)) return
         void resyncMessages(context, event.data.sessionID, bump)
       }),
       // Belt-and-braces trigger: a new message must reach the cache before the
@@ -773,7 +779,7 @@ export default Plugin.define({
         const sessionID = details.data?.sessionID
         if (!sessionID) return
         const session = context.data.session.get(sessionID)
-        if (!isVisibleChild(sources(context).agents, session)) return
+        if (!isVisibleChild(members(), sources(context).agents, session)) return
         void resyncMessages(context, sessionID, bump)
       }),
     ]

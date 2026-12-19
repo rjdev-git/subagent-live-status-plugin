@@ -246,10 +246,12 @@ export function cleanTitle(value: string): string {
 }
 
 /**
- * Running child sessions of the active project, across every tab, archived
- * excluded (R9, R14). This is the picker's set; it applies no member filter, so
- * every active instance the panel shows is openable from it. An unresolved
- * project id lists nothing, never every session.
+ * Running sessions of the active project, across every tab, archived
+ * excluded (R9, R14). R15 removed the child-only restriction: a parent and a
+ * main-agent session are listed exactly like a child. This is the picker's
+ * set; it applies no member filter, so every active instance the panel shows
+ * is openable from it. An unresolved project id lists nothing, never every
+ * session.
  */
 export function collect(sources: Sources): RunningSubagent[] {
   const label = labeler(sources.models, sources.providers)
@@ -259,7 +261,6 @@ export function collect(sources: Sources): RunningSubagent[] {
   const rows: RunningSubagent[] = []
   if (projectID === undefined) return rows
   for (const session of sources.sessions.list() ?? []) {
-    if (!session.parentID) continue
     if (session.projectID !== projectID) continue
     if (session.time?.archived !== undefined) continue
     if (sources.sessions.status(session.id) !== "running") continue
@@ -790,6 +791,10 @@ type Section = {
   model?: ModelRef
   /** Built-in roles show the tag instead of a model (A.9, C34). */
   builtin: boolean
+  /** Team role: the only kind counted in `M` and `N` (R15). */
+  member: boolean
+  /** Main-agent row: no model text, `UNKNOWN_MODEL` A.10 baseline (R15). */
+  primary: boolean
   instances: Array<{ session: SessionInfo; state: "active" | "grace" }>
 }
 
@@ -822,13 +827,15 @@ function compareNames(left: Section, right: Section): number {
 
 /**
  * The whole sidebar as data: numbered role rows with tree-glyph instance rows
- * nested under them. Instances are the child sessions of the active project,
- * across every tab, archived excluded (R14); running sessions and sessions
- * inside the failure grace window become instances; every other agent is an
- * idle role row. Body lines are capped at `maxLines`: roles with instances
- * first (oldest instance first), then idle roles alphabetically, so an
- * instance never separates from its role row. The body stops at the first
- * section that does not fit.
+ * nested under them. Instances are the in-scope sessions of the active
+ * project, across every tab, archived excluded (R14, R15: parent or child);
+ * running sessions and sessions inside the failure grace window become
+ * instances. A session is attributed to its team role first, else to any
+ * non-hidden live agent, which gets a temporary row while it has an instance
+ * (R15). Every member without an instance is an idle role row. Body lines are
+ * capped at `maxLines`: sections with instances first (oldest instance first),
+ * then idle roles alphabetically, so an instance never separates from its role
+ * row. The body stops at the first section that does not fit.
  */
 export function panel(
   sources: Sources,
@@ -849,26 +856,27 @@ export function panel(
   const liveAgents = sources.agents ?? []
   const liveByID = new Map(liveAgents.map((agent) => [agent.id, agent]))
 
-  // A visible charter-mode builtin that is not a member becomes a temporary
-  // role only while it has an in-scope instance (R2, §2.1). The live entry is
+  // R15 (§2.1): one mechanism for every temporary row. A session is
+  // attributed to its team role first (the snapshot outlives the live list,
+  // F44), else to any non-hidden agent of the live list: a main agent, a
+  // non-member custom agent, or a builtin, in both modes. The live entry is
   // its definition (name, model, colour); R8 step 2 also reads the live list.
   const roleFor = (agentID: string): AgentInfo | undefined => {
     const member = memberByID.get(agentID)
     if (member) return member
-    if (mode !== "charter" || !BUILTIN_AGENT_IDS.includes(agentID)) return undefined
     const live = liveByID.get(agentID)
-    return live && isVisibleRole(live) ? live : undefined
+    return live && !live.hidden ? live : undefined
   }
 
-  // R14: the instance universe is the active project's child sessions, read
-  // across every tab. An unresolved project id yields no instances, never
-  // every session (F42).
+  // R14, R15: the instance universe is the active project's sessions, read
+  // across every tab, parent or child. An unresolved project id yields no
+  // instances, never every session (F42).
   const projectID = activeProjectID(sources)
 
   const sections = new Map<string, Section>()
   if (projectID !== undefined) {
     for (const session of sources.sessions.list() ?? []) {
-      if (!session.parentID || !session.agent) continue
+      if (!session.agent) continue
       if (session.projectID !== projectID) continue
       // The archived exclusion is structural: a set value excludes even 0,
       // and it runs before the running/grace state (R3, R14).
@@ -902,6 +910,8 @@ export function panel(
           color: agent.color,
           model: agent.model,
           builtin: BUILTIN_AGENT_IDS.includes(session.agent),
+          member: memberByID.has(session.agent),
+          primary: agent.mode === "primary",
           instances: [],
         }
         sections.set(session.agent, entry)
@@ -936,6 +946,8 @@ export function panel(
       color: agent.color,
       model: agent.model,
       builtin: BUILTIN_AGENT_IDS.includes(agent.id),
+      member: true,
+      primary: agent.mode === "primary",
       instances: [],
     }))
   idle.sort(compareNames)
@@ -958,10 +970,12 @@ export function panel(
     state: RowState,
     color: string | undefined,
     builtin: boolean,
+    primary: boolean,
   ) => {
     number += 1
-    // A built-in role never reads its definition model (A.9, C34).
-    const modelText = builtin ? "" : model ? shortLabel(model) : ""
+    // A built-in role never reads its definition model (A.9, C34), and a
+    // main-agent row prints no model text (R15): the tag branch stays first.
+    const modelText = builtin || primary ? "" : model ? shortLabel(model) : ""
     rows.push({
       head: roleHead(number, agentName, modelText, W, builtin, dynamic),
       state,
@@ -1000,12 +1014,21 @@ export function panel(
     sectionsToEmit.push({
       lines: section.instances.length + 1,
       emit: () => {
-        pushRole(section.name, section.model, state, active ? section.color : undefined, section.builtin)
+        pushRole(
+          section.name,
+          section.model,
+          state,
+          active ? section.color : undefined,
+          section.builtin,
+          section.primary,
+        )
         section.instances.forEach((one, index) => {
           pushInstance(
             index === section.instances.length - 1 ? "└" : "├",
             one,
-            section.model,
+            // A main-agent row's baseline is UNKNOWN_MODEL, so its instance
+            // labels always show (R15, A.10).
+            section.primary ? undefined : section.model,
             section.color,
           )
         })
@@ -1015,7 +1038,7 @@ export function panel(
   for (const role of idle) {
     sectionsToEmit.push({
       lines: 1,
-      emit: () => pushRole(role.name, role.model, "idle", role.color, role.builtin),
+      emit: () => pushRole(role.name, role.model, "idle", role.color, role.builtin, role.primary),
     })
   }
 
@@ -1034,8 +1057,11 @@ export function panel(
   return {
     rows,
     more,
-    working: busy.filter((section) => section.instances.some((one) => one.state === "active"))
-      .length,
+    // N counts team roles with an active instance only: a temporary row
+    // never counts, so N <= M (R15).
+    working: busy.filter(
+      (section) => section.member && section.instances.some((one) => one.state === "active"),
+    ).length,
     total: memberRoles.length,
     mode,
   }

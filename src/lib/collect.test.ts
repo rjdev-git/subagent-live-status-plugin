@@ -40,6 +40,7 @@ import {
   ROLE_NUMBER_CELLS,
   ROLE_NUMBER_DIGITS,
   ROLE_REST_FIXED_CELLS,
+  UNKNOWN_AGENT,
   UNKNOWN_MODEL,
   activeProjectID,
   barFill,
@@ -263,7 +264,7 @@ test("resolveModel survives a parent cycle", () => {
   assert.equal(resolveModel(sessions[0], sources), "unknown model")
 })
 
-test("collect lists running children of the active project across tabs (R9, R14)", () => {
+test("collect lists running sessions of the active project across tabs (R9, R14)", () => {
   const sources: Sources = {
     sessions: fakeSessions(
       [
@@ -1499,7 +1500,9 @@ test("S1 charter snapshot keeps M and member rows stable", () => {
   assert.equal(view.rows[0].head, blankRoleHead(1, "coder"))
   assert.equal(view.rows[1].head, blankRoleHead(2, "designer"))
 
-  // A helper definition and a running helper appear: no helper row, M stays 2.
+  // A helper definition and a running helper appear: helper is not a member,
+  // but it is a non-hidden live agent, so R15 gives it a temporary row while it
+  // has an instance. N stays 0 and M stays 2 (temporary rows count in neither).
   const laterAgents = [...CHARTER_LIST, agent("helper", "helper")]
   const helperRun = child("h-1", "helper", 1_000)
   const later = panel(
@@ -1510,7 +1513,11 @@ test("S1 charter snapshot keeps M and member rows stable", () => {
   )
   assert.equal(later.total, 2)
   assert.equal(later.working, 0)
-  assert.equal(later.rows.some((row) => row.head.includes("helper")), false)
+  assert.equal(later.rows.length, 4)
+  assert.equal(later.rows[0].head, blankRoleHead(1, "helper"))
+  assert.equal(later.rows[1].head, " └ h-1" + " ".repeat(24))
+  assert.equal(later.rows[2].head, blankRoleHead(2, "coder"))
+  assert.equal(later.rows[3].head, blankRoleHead(3, "designer"))
 
   // coder disappears from the live list: the snapshot definition keeps its row.
   const deleted = CHARTER_LIST.filter((entry) => entry.id !== "coder")
@@ -1559,7 +1566,7 @@ test("S3 charter mode suppresses builtin idle rows", () => {
   assert.equal(view.rows[0].head, blankRoleHead(1, "coder"))
 })
 
-test("S4 temporary builtin and member both work gives 2/1", () => {
+test("S4 temporary builtin and member both work gives 1/1 (R15)", () => {
   const agents = [agent("general", "general"), agent("explore", "explore"), agent("coder", "coder")]
   const snapshot = memberSet(agents)
   const audit = child("a-1", "general", 1_000, { title: "Audit" })
@@ -1572,9 +1579,11 @@ test("S4 temporary builtin and member both work gives 2/1", () => {
   )
 
   assert.equal(view.mode, "charter")
-  assert.equal(view.working, 2)
+  // A temporary row never counts: only coder is a team role with a working
+  // instance (R15).
+  assert.equal(view.working, 1)
   assert.equal(view.total, 1)
-  assert.equal(`${view.working}/${view.total}`, "2/1")
+  assert.equal(`${view.working}/${view.total}`, "1/1")
   assert.equal(view.rows.length, 4)
   assert.equal(view.rows[0].head, tagRoleHead(1, "general"))
   assert.equal(view.rows[0].state, "active")
@@ -1682,28 +1691,31 @@ test("S7 several temporary rows order with a member by instance start", () => {
     0,
   )
 
-  assert.equal(view.working, 3)
+  assert.equal(view.working, 1)
   assert.equal(view.total, 1)
-  assert.equal(`${view.working}/${view.total}`, "3/1")
+  assert.equal(`${view.working}/${view.total}`, "1/1")
   assert.equal(view.rows[0].head, tagRoleHead(1, "explore"))
   assert.equal(view.rows[2].head, tagRoleHead(2, "general"))
   assert.equal(view.rows[4].head, blankRoleHead(3, "coder"))
 })
 
-test("S8 a non-member custom runner stays invisible", () => {
+test("S8 a non-member custom runner gets a temporary row (R15)", () => {
   const members = memberSet([agent("general", "general"), agent("coder", "coder")])
   const live = [agent("general", "general"), agent("coder", "coder"), agent("helper", "helper")]
   const helper = child("h-1", "helper", 1_000)
   const view = panel(rootSources([helper], live, ["h-1"], {}, members), 35, BODY_MAX_LINES, 0)
 
+  // R15 generalises A.8's builtin exception: helper is a non-hidden live agent,
+  // so it gets a temporary section. N stays 0 and M stays 1.
   assert.equal(view.working, 0)
   assert.equal(view.total, 1)
-  assert.equal(view.rows.length, 1)
-  assert.equal(view.rows[0].head, blankRoleHead(1, "coder"))
-  assert.equal(view.rows.some((row) => row.head.includes("helper")), false)
+  assert.equal(view.rows.length, 3)
+  assert.equal(view.rows[0].head, blankRoleHead(1, "helper"))
+  assert.equal(view.rows[1].head, " └ h-1" + " ".repeat(24))
+  assert.equal(view.rows[2].head, blankRoleHead(2, "coder"))
 })
 
-test("S9 built-in mode ignores a custom runner", () => {
+test("S9 built-in mode gives a custom runner a temporary row (R15)", () => {
   const members = memberSet([agent("general", "general"), agent("explore", "explore")])
   const live = [agent("general", "general"), agent("explore", "explore"), agent("coder", "coder")]
   const coder = child("c-1", "coder", 1_000)
@@ -1712,8 +1724,11 @@ test("S9 built-in mode ignores a custom runner", () => {
   assert.equal(view.mode, "builtin")
   assert.equal(view.total, 2)
   assert.equal(view.working, 0)
-  assert.equal(view.rows.length, 2)
-  assert.equal(view.rows.some((row) => row.head.includes("coder")), false)
+  assert.equal(view.rows.length, 4)
+  assert.equal(view.rows[0].head, blankRoleHead(1, "coder"))
+  assert.equal(view.rows[1].head, " └ c-1" + " ".repeat(24))
+  assert.equal(view.rows[2].head, tagRoleHead(2, "explore"))
+  assert.equal(view.rows[3].head, tagRoleHead(3, "general"))
 })
 
 test("S10 a temporary section folds whole and keeps M", () => {
@@ -1729,7 +1744,8 @@ test("S10 a temporary section folds whole and keeps M", () => {
   )
 
   assert.equal(view.total, 2)
-  assert.equal(view.working, 2)
+  // Only A is a working team role; the folded temporary general never counts (R15).
+  assert.equal(view.working, 1)
   assert.equal(view.rows.length, 8)
   assert.equal(view.more, 4)
   assert.equal(view.rows.some((row) => row.head.includes("general")), false)
@@ -1765,7 +1781,8 @@ test("S11 C32 boundary and the total = 0 guard", () => {
   assert.equal(hidden.total, 0)
   // The pure layer still emits the temporary section; the F27 hide gate is
   // `total > 0`, so a total of 0 renders nothing (docs/design.md §3, F27).
-  assert.equal(hidden.working, 1)
+  // R15: the temporary row counts in neither N nor M.
+  assert.equal(hidden.working, 0)
   assert.equal(hidden.rows.length, 2)
   assert.equal(hidden.rows[0].head, tagRoleHead(1, "general"))
   assert.equal(hidden.rows[0].state, "active")
@@ -1799,7 +1816,11 @@ test("an empty agent list locks built-in mode with no members", () => {
   assert.equal(view.mode, "builtin")
   assert.equal(view.total, 0)
   assert.equal(view.working, 0)
-  assert.deepEqual(view.rows, [])
+  // R15: a running non-hidden live agent still gets a temporary section in
+  // built-in mode; the F27 `total > 0` gate is what hides the panel.
+  assert.equal(view.rows.length, 2)
+  assert.equal(view.rows[0].head, tagRoleHead(1, "general"))
+  assert.equal(view.rows[1].head, " └ g-1" + " ".repeat(24))
 
   // Built-in mode with a loaded builtin list does list its idle row.
   const loaded = memberSet([general])
@@ -1826,10 +1847,16 @@ test("S12 the snapshot is frozen; the next activation re-decides", () => {
   )
   assert.equal(frozen.mode, "charter")
   assert.equal(frozen.total, 1)
-  assert.equal(frozen.working, 1)
+  // Both runners are temporary rows (general is a builtin, designer a
+  // non-member custom), so neither counts in N (R15).
+  assert.equal(frozen.working, 0)
+  assert.equal(frozen.rows.length, 5)
   assert.equal(frozen.rows[0].head, tagRoleHead(1, "general"))
-  assert.equal(frozen.rows[2].head, blankRoleHead(2, "coder"))
-  assert.equal(frozen.rows.some((row) => row.head.includes("designer")), false)
+  assert.equal(frozen.rows[1].head, " └ g-1" + " ".repeat(24))
+  // R15: designer is a non-hidden live agent, no longer ignored.
+  assert.equal(frozen.rows[2].head, blankRoleHead(2, "designer"))
+  assert.equal(frozen.rows[3].head, " └ d-1" + " ".repeat(24))
+  assert.equal(frozen.rows[4].head, blankRoleHead(3, "coder"))
 
   const next = memberSet(live)
   assert.equal(next.mode, "charter")
@@ -3479,7 +3506,7 @@ test("T47 archived sessions are out, even at time.archived = 0 (R14)", () => {
   assert.deepEqual(idle.rows.map((row) => row.head), [" 1.coder     Go/Kimi K3.1 Pro      "])
 })
 
-test("T48 a parent session never gets a row (R14)", () => {
+test("T48 a parent session is an instance (R15 supersedes A.16's parent exclusion)", () => {
   const coder = agent("coder", "coder", { model: KIMI })
   const sources: Sources = {
     sessions: fakeSessions(
@@ -3499,14 +3526,19 @@ test("T48 a parent session never gets a row (R14)", () => {
 
   const view = panel(sources, 35, BODY_MAX_LINES, 0)
   assert.equal(view.working, 1)
-  assert.equal(view.rows.length, 2)
+  assert.equal(view.rows.length, 3)
   assert.deepEqual(
     view.rows.map((row) => row.head),
-    [" 1.coder     Go/Kimi K3.1 Pro      ", absorbedHead("Audit")],
+    [
+      " 1.coder     Go/Kimi K3.1 Pro      ",
+      absorbedHead("Root task", DEFAULT_WIDTH, "├"),
+      absorbedHead("Audit"),
+    ],
   )
-  // Without the parentID check the running root would be an instance too,
-  // ordered first at created 10.
-  assert.equal(view.rows.some((row) => row.head.includes("Root task")), false)
+  assert.equal(view.rows[1].head, " ├ Root task" + " ".repeat(18))
+  assert.deepEqual(view.rows.map((row) => row.filled), [undefined, 0, 3])
+  // The A.16 parentID check would emit only the Audit row, with └.
+  assert.notEqual(view.rows[1].head, absorbedHead("Root task"))
 })
 
 test("T49 active project id: viewed session, location match, unresolved (R14, F42)", () => {
@@ -3785,7 +3817,8 @@ test("T53 the picker lists the project-wide running set (R9, R14)", () => {
     ["a1", "a2", "b1", "h1"],
   )
 
-  // The panel shows a1/a2/b1 under coder; each is openable from the picker.
+  // The panel shows a1/a2/b1 under coder and h1 under helper's temporary row
+  // (R15); each is openable from the picker.
   const view = panel(sources, 35, BODY_MAX_LINES, 0)
   assert.deepEqual(
     view.rows.map((row) => row.head),
@@ -3794,6 +3827,8 @@ test("T53 the picker lists the project-wide running set (R9, R14)", () => {
       " ├ A1" + " ".repeat(25),
       " ├ A2" + " ".repeat(25),
       " └ B1" + " ".repeat(25),
+      " 2.helper" + " ".repeat(26),
+      " └ H1" + " ".repeat(25),
     ],
   )
   for (const id of ["a1", "a2", "b1"]) {
@@ -3830,7 +3865,8 @@ test("T54 a temporary built-in row materialised by another tab (R14)", () => {
   }
 
   const view = panel(sources, 35, BODY_MAX_LINES, 0)
-  assert.equal(view.working, 1)
+  // R15: the temporary general row does not count in N.
+  assert.equal(view.working, 0)
   assert.equal(view.total, 1)
   // The instance resolves the live definition model, which is also the
   // temporary row's baseline, so the model cell is omitted.
@@ -3846,6 +3882,315 @@ test("T54 a temporary built-in row materialised by another tab (R14)", () => {
     view.rows.map((row) => row.filled),
     [undefined, 3, undefined],
   )
+})
+
+/* ------------------------------------------------------------------ */
+/* A.17 agent-centric scenarios: T55-T63, exact values.                */
+/* ------------------------------------------------------------------ */
+
+/** The Go catalog plus the Kimi-only entry the A.17 role heads quote. */
+const A17_MODELS = [
+  ...GO_MODELS,
+  { id: "kimi-only", modelID: "kimi-only", providerID: "go", name: "Kimi" },
+]
+
+/** A.17 sources: charter snapshot, explicit viewed session, Go catalog. */
+function a17Sources(
+  sessions: SessionInfo[],
+  agents: AgentInfo[],
+  running: string[],
+  members: MemberSet,
+  viewedSessionID: string,
+  messages: Record<string, ReadonlyArray<TestMessage>> = {},
+): Sources {
+  return {
+    sessions: fakeSessions(sessions, running, messages),
+    agents,
+    models: A17_MODELS,
+    providers: GO_PROVIDERS,
+    members,
+    viewedSessionID,
+  }
+}
+
+test("T55 a built-in main agent gets a temporary row and counts in neither N nor M", () => {
+  const coder = agent("coder", "coder", { model: KIMI })
+  const build = agent("build", "build", { mode: "primary" })
+  const r = teamSession("r", 10, { agent: "build", title: "Fix the build", model: GROK })
+  const sources = a17Sources([r], [coder, build], ["r"], memberSet([coder]), "r", {
+    r: [assistant(50, 0, 1_000)],
+  })
+
+  const view = panel(sources, 35, BODY_MAX_LINES, 0)
+  assert.equal(view.working, 0)
+  assert.equal(view.total, 1)
+  assert.equal(`${view.working}/${view.total}`, "0/1")
+  assert.deepEqual(
+    view.rows.map((row) => row.head),
+    [
+      " 1.build     [built-in]            ",
+      " └ Fix the… Go/Grok 4.7       ",
+      " 2.coder     Go/Kimi K3.1 Pro      ",
+    ],
+  )
+  assert.deepEqual(view.rows.map((row) => row.filled), [undefined, 3, undefined])
+  assert.equal(view.rows[0].state, "active")
+  assert.equal(view.rows[1].state, "active")
+  assert.equal(view.rows[2].state, "idle")
+
+  // The picker row for the main-agent session is ordinary: its own ref wins (R8).
+  const picker = collect(sources)
+  assert.equal(picker.length, 1)
+  assert.equal(picker[0].sessionID, "r")
+  assert.equal(picker[0].agent, "build")
+  assert.equal(picker[0].model, "OpenCode Go/Grok 4.7")
+  assert.equal(picker[0].title, "Fix the build")
+})
+
+test("T56 a non-built-in main agent prints no model text; its instance shows its model", () => {
+  const coder = agent("coder", "coder", { model: KIMI })
+  const plan = agent("plan", "plan", { mode: "primary", model: KIMI })
+  const r = teamSession("r", 10, { agent: "plan", title: "Plan the work" })
+  const sources = a17Sources([r], [coder, plan], ["r"], memberSet([coder]), "r", {
+    r: [assistant(50, 0, 1_000)],
+  })
+
+  const view = panel(sources, 35, BODY_MAX_LINES, 0)
+  assert.equal(view.working, 0)
+  assert.equal(view.total, 1)
+  assert.equal(`${view.working}/${view.total}`, "0/1")
+  assert.deepEqual(
+    view.rows.map((row) => row.head),
+    [
+      " 1.plan                            ",
+      " └ Plan th… Go/Kimi K3.…      ",
+      " 2.coder     Go/Kimi K3.1 Pro      ",
+    ],
+  )
+  assert.deepEqual(view.rows.map((row) => row.filled), [undefined, 3, undefined])
+  // The definition model is suppressed on the role row but is not the baseline:
+  // R8 step 2 resolves it for the instance, and the baseline is UNKNOWN_MODEL.
+  assert.notEqual(view.rows[1].head, absorbedHead("Plan the work"))
+})
+
+test("T57 a parent and a child of the same agent are both listed, oldest first", () => {
+  const coder = agent("coder", "coder", { model: KIMI })
+  const P = teamSession("P", 10, { agent: "coder", title: "Root" })
+  const C = teamSession("C", 20, { parentID: "P", agent: "coder", title: "Child" })
+  const sources = a17Sources([P, C], [coder], ["P", "C"], memberSet([coder]), "P", {
+    P: [assistant(50, 0, 1_000)],
+    C: [assistant(50, 0, 1_000)],
+  })
+
+  const view = panel(sources, 35, BODY_MAX_LINES, 0)
+  assert.equal(view.working, 1)
+  assert.equal(view.total, 1)
+  assert.equal(`${view.working}/${view.total}`, "1/1")
+  assert.deepEqual(
+    view.rows.map((row) => row.head),
+    [
+      " 1.coder     Go/Kimi K3.1 Pro      ",
+      " ├ Root                       ",
+      " └ Child                      ",
+    ],
+  )
+  assert.deepEqual(view.rows.map((row) => row.filled), [undefined, 3, 3])
+  // The A.16 parent check emits only the Child row, with └.
+  assert.notEqual(view.rows[1].head, absorbedHead("Root"))
+})
+
+test("T58 one agent in two tabs is one role with two rows", () => {
+  const coder = agent("coder", "coder", { model: KIMI })
+  const R1 = teamSession("R1", 1)
+  const R2 = teamSession("R2", 2)
+  const a = teamSession("a", 20, { parentID: "R1", agent: "coder", title: "Tab one" })
+  const b = teamSession("b", 10, { parentID: "R2", agent: "coder", title: "Tab two" })
+  const sources = a17Sources([R1, R2, a, b], [coder], ["a", "b"], memberSet([coder]), "a", {
+    a: [assistant(50, 0, 1_000)],
+    b: [assistant(50, 0, 1_000)],
+  })
+
+  const view = panel(sources, 35, BODY_MAX_LINES, 0)
+  assert.equal(view.working, 1)
+  assert.equal(view.total, 1)
+  assert.equal(`${view.working}/${view.total}`, "1/1")
+  assert.deepEqual(
+    view.rows.map((row) => row.head),
+    [
+      " 1.coder     Go/Kimi K3.1 Pro      ",
+      " ├ Tab two                    ",
+      " └ Tab one                    ",
+    ],
+  )
+  assert.deepEqual(view.rows.map((row) => row.filled), [undefined, 3, 3])
+})
+
+test("T59 hidden, unknown and no-agent sessions get no panel row", () => {
+  const coder = agent("coder", "coder", { model: KIMI })
+  const titleAgent = agent("title", "title", { mode: "primary", hidden: true })
+  const h = teamSession("h", 10, { agent: "title" })
+  const u = teamSession("u", 20, { agent: "ghost" })
+  const n = teamSession("n", 30)
+  const sources = a17Sources(
+    [h, u, n],
+    [coder, titleAgent],
+    ["h", "u", "n"],
+    memberSet([coder]),
+    "n",
+  )
+
+  const view = panel(sources, 35, BODY_MAX_LINES, 0)
+  assert.equal(view.working, 0)
+  assert.equal(view.total, 1)
+  assert.equal(`${view.working}/${view.total}`, "0/1")
+  assert.deepEqual(view.rows.map((row) => row.head), [" 1.coder     Go/Kimi K3.1 Pro      "])
+})
+
+test("T60 compact and picker keep the project's running sessions (F43 reading)", () => {
+  const coder = agent("coder", "coder", { model: KIMI })
+  const titleAgent = agent("title", "title", { mode: "primary", hidden: true })
+  const h = teamSession("h", 10, { agent: "title" })
+  const u = teamSession("u", 20, { agent: "ghost" })
+  const n = teamSession("n", 30)
+  const sources = a17Sources(
+    [h, u, n],
+    [coder, titleAgent],
+    ["h", "u", "n"],
+    memberSet([coder]),
+    "n",
+  )
+
+  // collect() keeps R14's project/archived/running filter with no agent
+  // filter, so compact renders `sub 3` (total = 1 > 0) and the picker lists
+  // the same three, in host order.
+  assert.deepEqual(
+    collect(sources).map((row) => row.sessionID),
+    ["h", "u", "n"],
+  )
+  assert.deepEqual(
+    collect(sources).map((row) => row.agent),
+    ["title", "ghost", UNKNOWN_AGENT],
+  )
+  assert.deepEqual(
+    collect(sources).map((row) => row.model),
+    [UNKNOWN_MODEL, UNKNOWN_MODEL, UNKNOWN_MODEL],
+  )
+  assert.equal(collect(sources).length, 3)
+  assert.equal(panel(sources, 35, BODY_MAX_LINES, 0).total, 1)
+  // Does not fit: an attributable-only collect gives 0, a hidden filter 2, a
+  // member filter 0.
+  assert.notEqual(collect(sources).length, 0)
+  assert.notEqual(collect(sources).length, 2)
+})
+
+test("T61 grace boundary on a temporary row: 29 999 keeps, 30 000 removes", () => {
+  const T = 100_000
+  const coder = agent("coder", "coder", { model: KIMI })
+  const plan = agent("plan", "plan", { mode: "primary" })
+  const g = teamSession("g", 10, {
+    agent: "plan",
+    title: "Audit",
+    outcome: "failed",
+    time: { created: 10, updated: T },
+  })
+  const sources = a17Sources([g], [coder, plan], [], memberSet([coder]), "g")
+
+  const inside = panel(sources, 35, BODY_MAX_LINES, T + 29_999)
+  assert.equal(inside.working, 0)
+  assert.equal(inside.total, 1)
+  assert.deepEqual(
+    inside.rows.map((row) => row.head),
+    [
+      " 1.plan                            ",
+      " └ Audit                      ",
+      " 2.coder     Go/Kimi K3.1 Pro      ",
+    ],
+  )
+  assert.deepEqual(inside.rows.map((row) => row.state), ["grace", "grace", "idle"])
+  assert.deepEqual(inside.rows.map((row) => row.filled), [undefined, 0, undefined])
+
+  const boundary = panel(sources, 35, BODY_MAX_LINES, T + 30_000)
+  assert.equal(boundary.working, 0)
+  assert.equal(boundary.total, 1)
+  assert.deepEqual(boundary.rows.map((row) => row.head), [" 1.coder     Go/Kimi K3.1 Pro      "])
+})
+
+test("T62 overflow folds a temporary row; N/M stay team-only", () => {
+  const coder = agent("coder", "coder", { model: KIMI })
+  const designer = agent("designer", "designer", { model: { id: "kimi-only", providerID: "go" } })
+  const plan = agent("plan", "plan", { mode: "primary" })
+  const coderKids = Array.from({ length: 7 }, (_, index) =>
+    teamSession(`A${index + 1}`, 10 * (index + 1), {
+      agent: "coder",
+      title: `A${index + 1}`,
+    }),
+  )
+  const planKids = [
+    teamSession("P1", 100, { agent: "plan", title: "P1" }),
+    teamSession("P2", 110, { agent: "plan", title: "P2" }),
+  ]
+  const running = [...coderKids, ...planKids].map((session) => session.id)
+  const messages = Object.fromEntries(
+    coderKids.map((session) => [session.id, [assistant(50, 0, 1_000)]]),
+  )
+  const sources = a17Sources(
+    [...coderKids, ...planKids],
+    [coder, designer, plan],
+    running,
+    memberSet([coder, designer]),
+    "A1",
+    messages,
+  )
+
+  const view = panel(sources, 35, BODY_MAX_LINES, 0)
+  assert.equal(view.working, 1)
+  assert.equal(view.total, 2)
+  assert.equal(`${view.working}/${view.total}`, "1/2")
+  assert.equal(view.more, 4)
+  assert.equal(view.rows.length, 8)
+  assert.deepEqual(
+    view.rows.map((row) => row.head),
+    [
+      " 1.coder     Go/Kimi K3.1 Pro      ",
+      " ├ A1" + " ".repeat(25),
+      " ├ A2" + " ".repeat(25),
+      " ├ A3" + " ".repeat(25),
+      " ├ A4" + " ".repeat(25),
+      " ├ A5" + " ".repeat(25),
+      " ├ A6" + " ".repeat(25),
+      " └ A7" + " ".repeat(25),
+    ],
+  )
+  assert.deepEqual(view.rows.map((row) => row.filled), [undefined, 3, 3, 3, 3, 3, 3, 3])
+  // Numbers stop at the one emitted section; plan and designer fold.
+  assert.equal(view.rows.some((row) => row.head.startsWith(" 2.")), false)
+  // Counting the temporary plan row would give 2/2.
+  assert.notEqual(`${view.working}/${view.total}`, "2/2")
+})
+
+test("T63 only temporary rows working: 0/M", () => {
+  const coder = agent("coder", "coder", { model: KIMI })
+  const designer = agent("designer", "designer", { model: { id: "kimi-only", providerID: "go" } })
+  const build = agent("build", "build", { mode: "primary" })
+  const r = teamSession("r", 10, { agent: "build", title: "Audit", model: GROK })
+  const sources = a17Sources([r], [coder, designer, build], ["r"], memberSet([coder, designer]), "r", {
+    r: [assistant(50, 0, 1_000)],
+  })
+
+  const view = panel(sources, 35, BODY_MAX_LINES, 0)
+  assert.equal(view.working, 0)
+  assert.equal(view.total, 2)
+  assert.deepEqual(
+    view.rows.map((row) => row.head),
+    [
+      " 1.build     [built-in]            ",
+      " └ Audit    Go/Grok 4.7       ",
+      " 2.coder     Go/Kimi K3.1 Pro      ",
+      " 3.designer  Go/Kimi               ",
+    ],
+  )
+  assert.deepEqual(view.rows.map((row) => row.filled), [undefined, 3, undefined, undefined])
+  assert.deepEqual(view.rows.map((row) => row.state), ["active", "active", "idle", "idle"])
 })
 
 test("R11 a missing session list yields no instances, never a throw", () => {
