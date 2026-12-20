@@ -375,8 +375,12 @@ Enter in the `/subagents` picker (R9).
 - Compact mode: clicking `sub N` (R1) opens the `/subagents` picker.
 - Affordance (amended by human decision A.19): a clickable line (instance
   row, overflow line, `sub N`) shows, while the mouse hovers over it, a
-  white background with dark red text, and its text characters are
-  underlined (not the empty padding cells after the text). The hovered line
+  white background with dark red text. The text characters (not the empty
+  padding cells after the text) are also marked underlined, but the
+  underline is not required (human decision A.20: it does not show in
+  Windows Terminal with OpenCode 2.6.4, and the human accepted the look
+  without it); the white background and dark red text are the contract.
+  The hovered line
   is drawn in these fixed colours whatever colour the row normally has
   (success, agent colour, warning), speed boxes included, so the line reads
   as one colour. The colours are fixed values, not theme tokens, so the
