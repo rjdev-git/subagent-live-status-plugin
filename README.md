@@ -18,7 +18,24 @@ It is most useful when your subagents run on different models from your main age
 
 Real capture from OpenCode 2.6.4 with the plugin, in a project with four agent definitions. The main `Build` agent has launched all four role agents in parallel on a trivial task. The sidebar lists `Build` first, with its own session under it, then `coder`, `design-reviewer` and `code-reviewer`, each with its session and a speed bar. `designer` has already finished, so its row is grey again, and the title reads `3/4` for the three team roles still working. The footer's `3 subagents` is OpenCode's own count. Colours follow your OpenCode theme and each agent's `color`.
 
-Version in this repo: `1.7.0`. Latest on npm: see the badge above.
+Version in this repo: `1.8.1`. Latest on npm: see the badge above.
+
+## Click a row to open it
+
+<p>
+  <img src="./docs/images/panel-hover.png" alt="The team panel with the mouse over the coder session row: the row is white with dark red underlined text" width="48%" />
+</p>
+
+The mouse is over the `coder` session row: the row turns white with dark red text, and its text is underlined. This picture is rendered from the plugin's hover rule in the same theme colours as the capture above, not captured from OpenCode.
+
+The panel is clickable with the left mouse button:
+
+- A session row (`├`/`└`), including a failed one still inside its 30-second window, opens that session in the window you clicked. Clicking the session you are already looking at does nothing.
+- The `+N more · /subagents` line opens the `/subagents` picker.
+- In compact mode, `sub N` opens the same picker.
+- Agent rows, the title, and the `subagent status unavailable` line do nothing.
+
+While the mouse is over a clickable line, the line turns white with dark red text (#B00020 on #FFFFFF), speed boxes included, and its text is underlined; the empty space after the text is not. These colours are fixed, so the highlight shows in any theme, light or dark. No text moves. Right and middle clicks are ignored, and clicking never selects panel text. If opening fails (for example, the session ended a moment ago), OpenCode shows a toast and the panel stays as it was.
 
 ## Quick start
 
@@ -95,17 +112,6 @@ sub 3
 ```
 
 Toggle it from the command palette with `Toggle compact subagent status` (the choice persists), or force it with the `compact` option.
-
-### Clicking a row
-
-The panel is clickable with the left mouse button:
-
-- A session row (`├`/`└`), including a failed one still inside its 30-second window, opens that session in the window you clicked. Clicking the session you are already looking at does nothing.
-- The `+N more · /subagents` line opens the `/subagents` picker.
-- In compact mode, `sub N` opens the same picker.
-- Agent rows, the title, and the `subagent status unavailable` line do nothing.
-
-While the mouse is over a clickable line, the line turns white with dark red text (#B00020 on #FFFFFF), speed boxes included, and its text is underlined; the empty space after the text is not. These colours are fixed, so the highlight shows in any theme, light or dark. No text moves. Right and middle clicks are ignored, and clicking never selects panel text. If opening fails (for example, the session ended a moment ago), OpenCode shows a toast and the panel stays as it was.
 
 ## Commands
 
