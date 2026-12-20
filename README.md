@@ -23,10 +23,10 @@ Version in this repo: `1.8.1`. Latest on npm: see the badge above.
 ## Click a row to open it
 
 <p>
-  <img src="./docs/images/panel-hover.png" alt="The team panel with the mouse over the coder session row: the row is white with dark red underlined text" width="48%" />
+  <img src="./docs/images/panel-hover.png" alt="The team panel with the mouse over the Explore session row: the row is white with dark red text" width="48%" />
 </p>
 
-The mouse is over the `coder` session row: the row turns white with dark red text, and its text is underlined. This picture is rendered from the plugin's hover rule in the same theme colours as the capture above, not captured from OpenCode.
+Real capture from OpenCode with the plugin, tokyonight theme. The mouse is over the `Explore` session row: the row turns white with dark red text, speed boxes included.
 
 The panel is clickable with the left mouse button:
 
