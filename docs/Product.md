@@ -384,6 +384,12 @@ Enter in the `/subagents` picker (R9).
   widths and layout arithmetic (R5) are unchanged. Reason: the earlier
   theme-token hover background was invisible in dark themes such as
   tokyonight.
+  Underline (human decision, 2026-12-20): the visible underline is not
+  required. In the human's terminal (Windows Terminal) the hovered line
+  shows white and dark red with no underline, and the human accepted that
+  look as final. The code keeps requesting underlined text characters as
+  A.19 designs it; a terminal that draws underlines shows them, one that
+  does not shows none, and both meet R16.
 - Failure-free: R11 applies. If opening fails (for example the session was
   deleted between render and click), the error surfaces as a host toast and
   the panel stays drawn.
