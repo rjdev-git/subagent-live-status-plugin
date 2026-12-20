@@ -105,7 +105,7 @@ The panel is clickable with the left mouse button:
 - In compact mode, `sub N` opens the same picker.
 - Agent rows, the title, and the `subagent status unavailable` line do nothing.
 
-A clickable line gets a subtle background highlight while the mouse is over it, in the theme's hover colour. Nothing is underlined and no text moves. Right and middle clicks are ignored, and clicking never selects panel text. If opening fails (for example, the session ended a moment ago), OpenCode shows a toast and the panel stays as it was.
+While the mouse is over a clickable line, the line turns white with dark red text (#B00020 on #FFFFFF), speed boxes included, and its text is underlined; the empty space after the text is not. These colours are fixed, so the highlight shows in any theme, light or dark. No text moves. Right and middle clicks are ignored, and clicking never selects panel text. If opening fails (for example, the session ended a moment ago), OpenCode shows a toast and the panel stays as it was.
 
 ## Commands
 
