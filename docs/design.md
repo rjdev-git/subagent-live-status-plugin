@@ -851,10 +851,10 @@ repainted in A.19's fixed colours with its text underlined.
   cells. The overflow and compact lines are one unpadded text span, so their
   highlight covers exactly the text width: R16 forbids adding text or
   spaces, so no cell is added to widen it. Inert lines never highlight.
-- **Hit testing.** The panel is one `<text>` renderable (`src/tui.tsx:502`),
-  as is compact (`src/tui.tsx:583`); spans are text nodes, not renderables.
+- **Hit testing.** The panel is one `<text>` renderable (`src/tui.tsx:592`),
+  as is compact (`src/tui.tsx:724`); spans are text nodes, not renderables.
   All four panel `<text>` nodes set `selectable={false}`: the panel
-  (`:502`), compact (`:583`) and both R11 fallbacks (`:498`, `:579`), so a
+  (`:592`), compact (`:724`) and both R11 fallbacks (`:585`, `:717`), so a
   click never starts a text selection, on a clickable line or an inert one
   (host surface below). The text node receives the mouse event and the
   line is `event.y − node.y` (both 0-based renderer rows). A resolver maps a
@@ -938,8 +938,8 @@ receive click and hover events:
   TextRenderable>`, and `ComponentProps` includes the renderable options plus
   `ElementProps` (`node_modules/@opentui/solid/src/types/elements.d.ts:24-31`).
 - The panel `<text>` nodes set `selectable={false}`: panel
-  (`src/tui.tsx:502`), compact (`:583`) and both R11 fallbacks (`:498`,
-  `:579`). `selectable` is a `TextBufferOptions` field inherited by
+  (`src/tui.tsx:592`), compact (`:724`) and both R11 fallbacks (`:585`,
+  `:717`). `selectable` is a `TextBufferOptions` field inherited by
   `TextOptions`
   (`node_modules/@opentui/core/renderables/TextBufferRenderable.d.ts:14`),
   and the host default is `true` (`_defaultOptions.selectable`,
@@ -1001,14 +1001,17 @@ press/release rules, the open actions and the R11 path stay A.18's.
   - `HOVER_BACKGROUND_HEX = "#FFFFFF"` (C64): the background of every cell of
     a hovered line.
 
-  WCAG 2.x contrast: `#B00020` linearises to R 0.4342 (`0xB0`), G 0, B 0.0144
+  Rationale only (not a contract number): WCAG 2.x contrast. `#B00020`
+  linearises to R 0.4342 (`0xB0`), G 0, B 0.0144
   (`0x20`), so its relative luminance is
   `0.2126 × 0.4342 + 0.0722 × 0.0144 = 0.0933`; `#FFFFFF` is 1.0. The ratio is
   `(1.0 + 0.05) / (0.0933 + 0.05) = 7.33:1`, above AA (4.5:1) and AAA (7:1)
-  for normal text. Both colours are fixed, so the ratio holds in every theme:
-  the highlight no longer depends on the theme's background. A future change
-  to either value keeps the pair at 4.5:1 or above and moves C63/C64 and
-  their fixtures in the same commit.
+  for normal text. This ratio is why the human's pair was accepted; it binds
+  nothing, no test computes contrast, and C63/C64 pin the two exact strings.
+  Both colours are fixed, so the ratio holds in every theme: the highlight no
+  longer depends on the theme's background. Changing either value is a
+  requirement change to C63/C64 that moves their fixtures in the same commit
+  (rule 2); there is no contrast floor to check it against.
 - **One colour per line.** While hovered, the line's normal colours are
   replaced, not mixed: the row colour (`rowColor`: agent colour, success,
   warning), the filled-box success tone (`barColor`), the muted empty boxes,
@@ -1016,7 +1019,11 @@ press/release rules, the open actions and the R11 path stay A.18's.
   on C64. Speed boxes keep their glyphs and count (`filled` is unchanged);
   only their colours change.
 - **Underline scope.** Underline marks text characters, never padding. The
-  split runs over the line's text string (characters, not cells) and yields
+  split runs over the line's JavaScript string by UTF-16 code unit,
+  comparing each unit with U+0020 (`0x20`); it never measures cells
+  (`cellWidth` is not called). No surrogate half, combining mark or wide
+  character equals `0x20`, so a code-unit and a code-point split give
+  identical runs, while a cell-indexed split does not (T76). It yields
   up to three runs: a *lead* run of U+0020 spaces at the start, a *core* run
   from the first non-U+0020 character to the last one inclusive, and a
   *trail* run of U+0020 spaces after it. Only core is underlined. Spaces
@@ -1092,8 +1099,17 @@ export function hoverRow(row: PanelRow): HoverRun[] | undefined
   `style` patch assigns only the keys present in the next style and clears
   removed keys only for image renderables
   (`node_modules/@opentui/solid/index.js:749-770`), so a key dropped from a
-  reused span would keep its last value (a stale underline or white). `Seg`
-  (`src/tui.tsx:322-324`) gains a required `attributes: number` prop for this.
+  reused span would keep its last value (a stale underline or white).
+- **Runs render through `Seg`.** Every hovered run is one
+  `<Seg fg={run.fg} bg={run.bg} attributes={…}>`, as the instance row's
+  unhovered segments already are; the overflow and compact lines move from
+  their raw `<span>` (`:634-642`, `:731-736`) to `Seg` too, hovered or not,
+  so one component builds every panel span. `Seg`
+  (`src/tui.tsx:322-324`, today `{ fg: RGBA | string; bg?: RGBA; children:
+  string }`) changes in two ways: `bg` widens to `bg?: RGBA | string`,
+  because a hover run carries the C64 hex string and `TextNodeOptions.bg`
+  accepts `string | RGBA`; and it gains a required `attributes: number`
+  prop. Its span style passes all three keys `fg`, `bg`, `attributes`.
 - **Underline on spans only.** A text node ORs its attributes with its
   parent's (`mergeStyles`,
   `node_modules/@opentui/core/chunk-node-7bcmqh18.js:16230-16236`), so the
@@ -1101,14 +1117,14 @@ export function hoverRow(row: PanelRow): HoverRun[] | undefined
   title, the padding and every row.
 - **Instance rows.** In the row `<For>` (`src/tui.tsx:604-631`),
   `runs = () => hoverLine() === index() + 1 ? hoverRow(row) : undefined`;
-  when `runs()` is defined the row renders one span per run, else the
+  when `runs()` is defined the row renders one `Seg` per run, else the
   existing three `Seg`s with `bg: undefined` and `attributes: NONE`. The
   `hovered()`/`background()` pair and its `row.sessionID` check are removed:
   `hoverRow` returning `undefined` for a role row is the one inert-line gate.
 - **Overflow line** (`:632-643`): while `hoverLine() === rows.length + 1`,
-  one span per run of `hoverRuns` over the overflow text
+  one `Seg` per run of `hoverRuns` over the overflow text
   `+${more} more · /subagents`; else the muted span with `bg: undefined`, `attributes: NONE`.
-- **Compact line** (`:730-736`): while `hovered()`, one span per run of
+- **Compact line** (`:730-736`): while `hovered()`, one `Seg` per run of
   `hoverRuns` over the compact text `sub ${running}`; else the success span
   likewise.
 - **Hover state is unchanged.** `hoverLine`, `targetAt`, `clearPointer`, the
@@ -1121,7 +1137,7 @@ export function hoverRow(row: PanelRow): HoverRun[] | undefined
   helpers.
 
 **New numbers:** C63 `HOVER_TEXT_HEX`, C64 `HOVER_BACKGROUND_HEX` (§6); C54–C62
-stay retired and are not reused. **Fixtures:** T68–T75 (§6).
+stay retired and are not reused. **Fixtures:** T68–T76 (§6).
 
 
 ---
@@ -2472,7 +2488,9 @@ One constant, one meaning, checked at the places the numbers collide:
   only by `hoverRuns`/`hoverRow`, so only on a hovered clickable line;
   neither stands in for a theme token anywhere else, neither is the other
   (the line is never white on white), and no `"#B00020"` or `"#FFFFFF"`
-  literal appears outside its declaration. The underline is a boolean on each
+  literal appears in `src/` outside its declaration, test files
+  (`src/**/*.test.ts`) excepted: T68–T76 pin both strings literally by
+  design (rule 3), so a changed constant fails them. The underline is a boolean on each
   run, not a constant; `TextAttributes.UNDERLINE` is the host's bit, read only
   by the TUI's run mapping.
 
@@ -2583,7 +2601,7 @@ hidden/unknown/no-agent sessions (T59, T60), the grace boundary 29 999 /
 
 A.19 fixture contract. A.19 moves no width, field, glyph or count: every
 C1–C53 string and every pre-A.19 fixture (S1–S12, T1–T67) is unchanged, and
-T64–T67 still pin the click payload. C63 and C64 are pinned by T68–T75
+T64–T67 still pin the click payload. C63 and C64 are pinned by T68–T76
 through `hoverRuns`/`hoverRow` in `src/lib/collect.test.ts`, with
 `assert.deepStrictEqual` on the whole run array (text, fg, bg and underline
 of every run), never a shape, length or "contains" check. Every instance
@@ -2593,7 +2611,8 @@ hostile set: an agent-colour row with an interior gap (T68), a warning grace
 row with no filled box (T69), a row whose text fills its field so the 1-cell
 separator is the whole trail (T70), a role row that stays unstyled (T71),
 the unpadded overflow and compact lines (T72, T73), degenerate and
-non-U+0020 inputs (T74), and a `panel()` round trip (T75). Hover state and
+non-U+0020 inputs (T74), a `panel()` round trip (T75), and wide and
+clipped titles whose code-unit and cell offsets differ (T76). Hover state and
 the span mapping are TUI behaviour (G29).
 
 Fixtures for C1 that pin the section-stop rule (R7, §4, F5). Width 35;
@@ -3581,8 +3600,8 @@ behaviour (G28).
 
 ### A.19 hover-style scenarios (exact values)
 
-W 35, fallback path. T68–T74 call the helpers on `PanelRow` literals or
-strings; T75 goes through `panel()`. Every expected run has `fg: "#B00020"`
+W 35, fallback path. T68–T74 and T76 call the helpers on `PanelRow` literals
+or strings; T75 goes through `panel()`. Every expected run has `fg: "#B00020"`
 and `bg: "#FFFFFF"`, so runs are written `[text, underline]` here for
 brevity; the test asserts the full `{ text, fg, bg, underline }` objects with
 `assert.deepStrictEqual`. Bars are `▓` (U+2593) and `░` (U+2591).
@@ -3631,15 +3650,72 @@ brevity; the test asserts the full `{ text, fg, bg, underline }` objects with
   `[["a\u00a0", true]]` (a non-breaking space is text; only U+0020 is
   padding). Does not fit: a `trim`-based split, which gives
   `[["a", true], ["\u00a0", false]]`; `[["", true]]` for the empty string.
-- **T75 — round trip through `panel()`.** T64's setup (charter `[coder]`,
-  `coder.model = "Go/Kimi K3.1 Pro"`, running `a` and `b`, W 35 fallback).
-  `hoverRow(view.rows[0])` (the ` 1.coder` role row) → `undefined`. For
-  `r = view.rows[1]` (session `a`): the joined run texts of `hoverRow(r)`
-  equal exactly `r.head + "▓".repeat(r.filled) + "░".repeat(5 − r.filled)`
-  (35 cells); the first run is `[" ", false]`, the second is underlined and
-  starts with `"├ "`, the last head run is the head's trailing U+0020 run and
-  is plain, and every box run is plain. Does not fit: a joined text that
-  differs from the row by any cell; the role row yielding runs.
+- **T75 — round trip through `panel()`.** T64's setup exactly: charter
+  `[coder]` with `coder.model = "Go/Kimi K3.1 Pro"`; running coder sessions
+  `a` created 10, title `Inspect modules`, and `b` created 20, title
+  `Audit`, each at 50 tokens/sec; `viewedSessionID = "a"`;
+  `view = panel(sources, 35, BODY_MAX_LINES, 0)`, fallback path. Each
+  instance's model equals the role baseline, so A.10 omits the model cell and
+  the title takes the absorbed field 26 (`35 − INSTANCE_REST_FIXED_CELLS 10 +
+  INSTANCE_TITLE_GAP_CELLS 1`), then the 1-cell separator; T64 pins the same
+  heads and `filled` `[undefined, 3, 3]`.
+  - `hoverRow(view.rows[0])` (role row `" 1.coder     Go/Kimi K3.1 Pro      "`)
+    → `undefined`.
+  - `hoverRow(view.rows[1])` (session `a`, head
+    `" ├ Inspect modules" + " ".repeat(12)`, 30 cells, `filled: 3`) →
+    `[[" ", false], ["├ Inspect modules", true], [" ".repeat(12), false], ["▓▓▓", false], ["░░", false]]`;
+    cells 1 + 17 + 12 + 3 + 2 = 35 (the trail is 11 field-padding spaces plus
+    the separator).
+  - `hoverRow(view.rows[2])` (session `b`, head `" └ Audit" + " ".repeat(22)`,
+    30 cells, `filled: 3`) →
+    `[[" ", false], ["└ Audit", true], [" ".repeat(22), false], ["▓▓▓", false], ["░░", false]]`;
+    cells 1 + 7 + 22 + 3 + 2 = 35.
+
+  Both arrays are asserted whole with `assert.deepStrictEqual` against
+  `{ text, fg: "#B00020", bg: "#FFFFFF", underline }` objects, as in T68–T74.
+  Does not fit: the role row yielding runs; any run keeping a normal tone
+  (`theme.text.feedback.success.base` on the filled boxes,
+  `theme.text.muted` on the empty ones) or with `bg` undefined; the
+  separator underlined or merged into the core run; a model cell
+  (`Go/Kimi K3.1 Pro`) in either head (A.10's omission broken, which moves
+  the core run's text); a joined text that differs from the row by any cell.
+- **T76 — wide and clipped titles: the split is by code unit, not cell.**
+  Three `PanelRow` literals whose heads are the strings `instanceHead`
+  builds at W 35 with the model omitted (absorbed field 26 =
+  `clip(title, 26)` padded to 26 cells, then the 1-cell separator).
+  `cellWidth` counts each CJK character here as 2 cells
+  (`WIDE_CELL_RANGES`) and one UTF-16 code unit.
+  - (a) Wide, unclipped. Title `審査モジュール` (7 code units, 14 cells);
+    row `{ head: " └ 審査モジュール" + " ".repeat(13), filled: 3, state: "active", sessionID: "w" }`
+    (padding 12 + separator 1; head 23 code units, 30 cells). `hoverRow` →
+    `[[" ", false], ["└ 審査モジュール", true], [" ".repeat(13), false], ["▓▓▓", false], ["░░", false]]`;
+    cells 1 + 16 + 13 + 3 + 2 = 35, code units 1 + 9 + 13 + 3 + 2 = 28.
+  - (b) Wide, clipped. Title `審査モジュールの再設計を行う` (14 code units,
+    28 cells) clips to `審査モジュールの再設計を…`: 12 wide characters use 24
+    of the 25-cell pre-ellipsis budget, the 13th would need 26, then `…`
+    makes 25 cells; one pad space reaches 26, then the separator. Row
+    `{ head: " ├ 審査モジュールの再設計を…" + "  ", filled: 5, state: "active", sessionID: "x" }`
+    (head 18 code units, 30 cells). `hoverRow` →
+    `[[" ", false], ["├ 審査モジュールの再設計を…", true], ["  ", false], ["▓▓▓▓▓", false]]`;
+    cells 1 + 27 + 2 + 5 = 35, code units 1 + 15 + 2 + 5 = 23.
+  - (c) ASCII, clipped. Title `Refactor the hover rendering path` (33 cells)
+    clips to `Refactor the hover render…` (26 cells, no pad). Row
+    `{ head: " └ Refactor the hover render… ", filled: 1, state: "active", sessionID: "y" }`.
+    `hoverRow` →
+    `[[" ", false], ["└ Refactor the hover render…", true], [" ", false], ["▓", false], ["░░░░", false]]`;
+    cells 1 + 28 + 1 + 1 + 4 = 35.
+
+  Each array is asserted whole with `assert.deepStrictEqual` (full
+  `{ text, fg, bg, underline }` objects), and for each row the joined run
+  texts equal `head` + boxes exactly and `cellWidth(joined) === 35`. Does
+  not fit: a cell-indexed split, which slices (a)'s head at the core's cell
+  end 17 and gives `["└ 審査モジュール" + " ".repeat(7), true], [" ".repeat(6), false]`,
+  and overruns (b)'s 18-unit head (its cell end 28 lies past it), so the
+  core swallows the two trailing spaces and no trail run is emitted; a
+  split that treats `…` as padding (core ending at `を` or `r`, `…` plain); a code-point split that differs from the
+  code-unit one (it cannot here, since no unit equals `0x20` inside a
+  character); a cell-width check alone (35) without the exact arrays
+  (rule 3).
 
 
 ## 7. Known gaps
@@ -3909,48 +3985,34 @@ traceability, not as a task.
   member absent from the live list still syncs its messages and its bar fills
   (`src/tui.tsx:259-266`, §2.1). No width, field, glyph or
   C-number moves.
-- **G28 (R16, A.18)** — No line carries a session id and the panel has no mouse
-  handlers: `PanelRow` has no `sessionID` (`src/lib/collect.ts:759-772`),
-  `pushInstance` records no id (`:985-1006`), and the panel and compact
-  `<text>` nodes (`src/tui.tsx:502`, `:583`) declare no `onMouseDown`,
-  `onMouseUp`, `onMouseMove`, `onMouseOver` or `onMouseOut`; all four
-  `<text>` nodes, the two R11 fallbacks (`:498`, `:579`) included, leave
-  `selectable` at the host default `true`, so no instance, overflow or
-  compact line is clickable, a click can start a text selection, and no
-  hover highlight exists.
-  Required: add `PanelRow.sessionID` for instance rows only; set
-  `selectable={false}` on all four `<text>` nodes (panel `:502`, compact
-  `:583`, R11 fallbacks `:498`, `:579`); hit-test `event.y − node.y`
-  against the rendered line order (title, rows, overflow); record the
-  resolved target on a `button === 0` press; on every `up` clear the press
-  record and the hover index, and act only on a `button === 0` release when
-  the released line still resolves to the same target (a right or middle
-  release never acts, and a legacy release normalised to `0` is gated by
-  the recorded press); re-resolve hover from the stored line on every
-  render; open an instance with
-  `context.ui.router.navigate({ type: "session", sessionID })` (no
-  `tabs.focus`, R16's clicked-window rule), no-op when the id equals the slot
-  input; open the picker with `showDetails(context)` from the overflow and
-  compact lines; hover paints per A.19 (G29; A.18's background-only theme
-  token is retired); every mouse action, including a rejected `showDetails`,
-  runs through one guarded runner that reports to `reportFailure` (R11),
-  with `Session not found: ${sessionID}` for a vanished session. Untouched: row
-  text, width arithmetic, C1–C53. The click payload, handlers and
-  `selectable={false}` have since landed in code; only the hover paint still
-  disagrees, and G29 tracks it.
+- **G28 (R16, A.18) — resolved.** A.18's click work is in code and matches
+  §R16: instance rows carry `PanelRow.sessionID` and role rows do not (T64–T67);
+  the panel and compact `<text>` nodes (`src/tui.tsx:592`, `:724`) declare
+  `onMouseDown`/`onMouseUp` with the press-record and release rules and
+  hit-test `event.y − node.y`; all four `<text>` nodes set
+  `selectable={false}` (panel `:592`, compact `:724`, R11 fallbacks `:585`,
+  `:717`); an instance click calls
+  `context.ui.router.navigate({ type: "session", sessionID })` with no
+  `tabs.focus` and no-ops on the viewed session; the overflow and compact
+  lines call `showDetails(context)`; every mouse action runs through the
+  guarded runner to `reportFailure` (R11). No A.18 item stays open. The
+  hover paint is not part of this gap: A.19 replaced A.18's theme-token
+  highlight, and the open hover work is G29.
 - **G29 (R16, A.19)** — The hover paint is A.18's theme token: the row
   `<For>` (`src/tui.tsx:604-631`), the overflow span (`:632-643`) and the
   compact span (`:730-736`) set `bg: theme.background.action.primary.hovered`
   and keep each line's normal `fg`; nothing is underlined, the token is
   invisible in dark themes such as tokyonight, and `src/lib/collect.ts` has no
   `HOVER_TEXT_HEX`, `HOVER_BACKGROUND_HEX`, `HoverRun`, `hoverRuns` or
-  `hoverRow`. `Seg` (`src/tui.tsx:322-324`) has no `attributes` prop.
+  `hoverRow`. `Seg` (`src/tui.tsx:322-324`) has no `attributes` prop and
+  types `bg?: RGBA`, so it cannot take the C64 hex string.
   Required: add the two constants (C63, C64), `HoverRun` and both helpers to
-  `src/lib/collect.ts` per §R16 "A.19 hover style", with T68–T75 in
-  `src/lib/collect.test.ts`; in `src/tui.tsx` import `TextAttributes`, give
-  every panel span style explicit `fg`, `bg` and `attributes` keys, render a
-  hovered instance row from `hoverRow(row)` and the hovered overflow and
-  compact lines from `hoverRuns(text)`, one span per run with
+  `src/lib/collect.ts` per §R16 "A.19 hover style", with T68–T76 in
+  `src/lib/collect.test.ts`; in `src/tui.tsx` import `TextAttributes`, widen
+  `Seg`'s `bg` to `RGBA | string` and give it a required `attributes` prop,
+  give every panel span style explicit `fg`, `bg` and `attributes` keys,
+  render a hovered instance row from `hoverRow(row)` and the hovered overflow
+  and compact lines from `hoverRuns(text)`, one `Seg` per run with
   `TextAttributes.UNDERLINE` exactly when `run.underline`, set no attribute
   on the outer `<text>`, and delete every
   `theme.background.action.primary.hovered` reference. Untouched: hover
@@ -4019,7 +4081,8 @@ F39 is A.13's budget arithmetic, settled by PM arbitration; F40 is the
 post-ship local-file hardening fix, settled by the PM as a security fix
 rather than a contract change; F41 is A.14's role-bar scope check and is
 **not opened** (Product already matches the design); F43 and F44 are A.17's
-points and are open; F45 is A.19's underline-scope reading and is open. F16,
+points and are open; F45 is A.19's underline-scope reading, decided by the PM
+under R16's wording (the human may override it after seeing it on screen). F16,
 F17, F20, F23 and
 F24 are listed with their source rather than as requests for an answer.
 
@@ -4362,7 +4425,7 @@ F24 are listed with their source rather than as requests for an answer.
   the idle row). This design lets the snapshot win: the session nests under
   the team role (R3). The alternative is to keep the idle team row but drop
   its instances when the agent is absent from the live list. Confirm.
-- **F45 (R16 affordance, A.19 underline scope) — open.** R16 underlines the
+- **F45 (R16 affordance, A.19 underline scope) — decided by the PM.** R16 underlines the
   line's text characters and not the empty padding cells after the text. This
   design reads that as: (a) spaces between text characters inside a line,
   including the A.10 gap between a short title and its model label (T68's
@@ -4373,8 +4436,10 @@ F24 are listed with their source rather than as requests for an answer.
   underlining them would leave an un-underlined gap between the head text
   and the bar. The alternatives are to underline only non-space characters
   (a broken underline between words) and/or to underline the boxes too.
-  Confirm (a) and (b); either change moves only the split rule and T68–T70,
-  not a contract number.
+  The PM accepted (a) and (b) as consistent with R16's wording ("text
+  characters", not "padding"), so the design stands as written. The human
+  may still override either after seeing the hover on screen; either change
+  moves only the split rule and T68–T70, T75 and T76, not a contract number.
 
 
 ## 9. Revision notes
@@ -4941,3 +5006,30 @@ F24 are listed with their source rather than as requests for an answer.
   A.18 note's affordance sentences, and this note. **Unchanged:** every
   C1–C53 value and row string, T1–T67, the click targets, open actions,
   press/release rules, the R11 path, ordering, `N`/`M` and compact's count.
+- **A.19 design revision 1.** Answers design review round 1 of A.19; no
+  requirement moves and C63/C64 keep their values. F1: T75 now states the full
+  `hoverRow` arrays for `view.rows[1]` (`" ", "├ Inspect modules", 12 spaces,
+  "▓▓▓", "░░"`) and `view.rows[2]` (`" ", "└ Audit", 22 spaces, "▓▓▓", "░░"`),
+  derived from T64's setup (W 35, fallback path, model omitted under A.10,
+  absorbed field 26), asserted whole with `deepStrictEqual` on
+  `{ text, fg, bg, underline }`. F2: new T76 pins a wide unclipped title
+  (`審査モジュール`), a wide clipped title (`審査モジュールの再設計を…`) and an
+  ASCII clipped title (`Refactor the hover render…`) with exact runs, the
+  joined text and the 35-cell partition, with a cell-indexed split as the
+  does-not-fit case; §R16 now states the split is by UTF-16 code unit
+  against `0x20` and never by cell (code unit and code point agree).
+  F3: the 7.33:1 contrast is rationale only; the "4.5:1 or above" rule is
+  dropped and a value change is a C63/C64 requirement change. N1: §R16 hit
+  testing, the host-surface bullet and G28 cite `src/tui.tsx:592` (panel),
+  `:724` (compact), `:585` and `:717` (R11 fallbacks), checked against the
+  tree. N2: G28 is rewritten as resolved; its hover clause points to G29.
+  N3: hovered runs render through `Seg`, whose `bg` widens to
+  `RGBA | string` (`TextNodeOptions` allows both) beside the new required
+  `attributes` prop; G29's required text carries both. N4: the one-constant
+  rule bans the two hex literals in `src/` outside their declarations,
+  test files excepted, since T68–T76 pin them literally. F45: decided by the
+  PM under R16's wording; the human may override after seeing it on screen.
+  **New numbers:** none. **Fixtures:** T75 rewritten, T76 added. **Moved:**
+  §R16 (Underline scope, contrast note, hit testing, TUI mapping), §6 (the
+  one-constant bullet, the A.19 fixture contract, the A.19 scenarios), §7
+  (G28, G29), §8 (F45 and the intro), and this note.
