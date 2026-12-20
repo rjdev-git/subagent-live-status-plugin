@@ -88,6 +88,17 @@ sub 3
 
 Toggle it from the command palette with `Toggle compact subagent status` (the choice persists), or force it with the `compact` option.
 
+### Clicking a row
+
+The panel is clickable with the left mouse button:
+
+- A session row (`├`/`└`), including a failed one still inside its 30-second window, opens that session in the window you clicked. Clicking the session you are already looking at does nothing.
+- The `+N more · /subagents` line opens the `/subagents` picker.
+- In compact mode, `sub N` opens the same picker.
+- Agent rows, the title, and the `subagent status unavailable` line do nothing.
+
+A clickable line gets a subtle background highlight while the mouse is over it, in the theme's hover colour. Nothing is underlined and no text moves. Right and middle clicks are ignored, and clicking never selects panel text. If opening fails (for example, the session ended a moment ago), OpenCode shows a toast and the panel stays as it was.
+
 ## Commands
 
 | Command | What it does |
