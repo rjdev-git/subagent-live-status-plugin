@@ -15,6 +15,8 @@ import {
   FILL_MIN_BOXES,
   GRACE_MS,
   GRACE_TICK_MS,
+  HOVER_BACKGROUND_HEX,
+  HOVER_TEXT_HEX,
   INSTANCE_BAR_GAP_CELLS,
   INSTANCE_FIXED_CELLS,
   INSTANCE_INDENT_CELLS,
@@ -54,6 +56,8 @@ import {
   elapsed,
   fitModel,
   filterRows,
+  hoverRow,
+  hoverRuns,
   instanceSplit,
   labeler,
   isVisibleRole,
@@ -69,7 +73,9 @@ import {
   selectCells,
   speedTps,
   type AgentInfo,
+  type HoverRun,
   type MemberSet,
+  type PanelRow,
   type RunningSubagent,
   type RuntimeMetrics,
   type SessionInfo,
@@ -4348,4 +4354,308 @@ test("T67 a folded section adds no click target", () => {
   )
   // Does not fit: skipping the non-fitting section would emit plan and give 3.
   assert.notEqual(view.more, 3)
+})
+
+/* ------------------------------------------------------------------ */
+/* A.19 hover style: C63/C64 and T68-T76, exact values (R16, G29).     */
+/* ------------------------------------------------------------------ */
+
+/** Expected runs: every hover run is `#B00020` on `#FFFFFF` (C63, C64). */
+function hover(spec: ReadonlyArray<readonly [string, boolean]>): HoverRun[] {
+  return spec.map(([text, underline]) => ({ text, fg: "#B00020", bg: "#FFFFFF", underline }))
+}
+
+function joined(runs: ReadonlyArray<HoverRun>): string {
+  return runs.map((run) => run.text).join("")
+}
+
+function boxes(filled: number): string {
+  return BAR_GLYPH_FILLED.repeat(filled) + BAR_GLYPH_EMPTY.repeat(BAR_CELLS - filled)
+}
+
+test("C63 HOVER_TEXT_HEX and C64 HOVER_BACKGROUND_HEX pin exact strings", () => {
+  assert.equal(HOVER_TEXT_HEX, "#B00020")
+  assert.equal(HOVER_BACKGROUND_HEX, "#FFFFFF")
+  // Does not fit: another spelling of either colour (exact string equality),
+  // or one colour standing in for the other (white on white).
+  assert.notEqual(HOVER_TEXT_HEX, "#b00020")
+  assert.notEqual(HOVER_BACKGROUND_HEX, "#FFF")
+  assert.notEqual(HOVER_BACKGROUND_HEX, "#ffffff")
+  assert.notEqual(HOVER_TEXT_HEX, HOVER_BACKGROUND_HEX)
+})
+
+test("T68 agent-colour row: one colour, interior gap underlined, boxes plain", () => {
+  const row: PanelRow = {
+    head: " └ Audit    Go/Grok 4.7       ",
+    filled: 3,
+    tps: 50,
+    state: "active",
+    agentColor: "#00FF00",
+    sessionID: "b",
+  }
+  assert.equal(cellWidth(row.head), 30)
+  const runs = hoverRow(row)
+  assert.deepStrictEqual(
+    runs,
+    hover([
+      [" ", false],
+      ["└ Audit    Go/Grok 4.7", true],
+      ["       ", false],
+      ["▓▓▓", false],
+      ["░░", false],
+    ]),
+  )
+  assert.ok(runs)
+  assert.equal(joined(runs), row.head + boxes(3))
+  assert.equal(cellWidth(joined(runs)), 35)
+  // Does not fit: the agent colour kept, a hole in the background, or the
+  // interior spaces split out as plain runs (7 runs instead of 5).
+  assert.equal(runs.some((run) => run.fg === "#00FF00"), false)
+  assert.equal(runs.every((run) => run.bg === "#FFFFFF"), true)
+  assert.equal(runs.length, 5)
+  assert.equal(runs[0].underline, false)
+  assert.equal(runs[2].underline, false)
+})
+
+test("T69 warning grace row with no filled box", () => {
+  const row: PanelRow = {
+    head: " └ Broken" + " ".repeat(21),
+    filled: 0,
+    state: "grace",
+    sessionID: "g",
+  }
+  const runs = hoverRow(row)
+  assert.deepStrictEqual(
+    runs,
+    hover([
+      [" ", false],
+      ["└ Broken", true],
+      [" ".repeat(21), false],
+      ["░░░░░", false],
+    ]),
+  )
+  assert.ok(runs)
+  assert.equal(joined(runs), row.head + boxes(0))
+  assert.equal(cellWidth(joined(runs)), 35)
+  // Does not fit: an empty filled run, or the grace row treated as inert.
+  assert.equal(runs.some((run) => run.text === ""), false)
+  assert.notEqual(runs, undefined)
+})
+
+test("T70 text fills its field: the separator is the whole trail", () => {
+  const row: PanelRow = {
+    head: " ├ abcdefghijklmnopqrstuvwxyz ",
+    filled: 5,
+    tps: 100,
+    state: "active",
+    sessionID: "c",
+  }
+  const runs = hoverRow(row)
+  assert.deepStrictEqual(
+    runs,
+    hover([
+      [" ", false],
+      ["├ abcdefghijklmnopqrstuvwxyz", true],
+      [" ", false],
+      ["▓▓▓▓▓", false],
+    ]),
+  )
+  assert.ok(runs)
+  assert.equal(runs[1].text.length, 28)
+  assert.equal(joined(runs), row.head + boxes(5))
+  assert.equal(cellWidth(joined(runs)), 35)
+  // Does not fit: an empty empty-box run at filled === BAR_CELLS.
+  assert.equal(runs.some((run) => run.text === ""), false)
+})
+
+test("T71 a hovered role row stays unstyled in every state", () => {
+  const head = " 1.coder" + " ".repeat(27)
+  assert.equal(cellWidth(head), 35)
+  for (const state of ["active", "idle", "grace"] as const) {
+    const row: PanelRow = { head, state, agentColor: "#00FF00" }
+    assert.equal(hoverRow(row), undefined, state)
+  }
+})
+
+test("T72 overflow line is one underlined core run", () => {
+  assert.deepStrictEqual(
+    hoverRuns("+4 more · /subagents"),
+    hover([["+4 more · /subagents", true]]),
+  )
+})
+
+test("T73 compact line is one underlined core run", () => {
+  const runs = hoverRuns("sub 3")
+  assert.deepStrictEqual(runs, hover([["sub 3", true]]))
+  assert.notDeepStrictEqual(
+    runs,
+    hover([
+      ["sub", true],
+      [" ", false],
+      ["3", true],
+    ]),
+  )
+})
+
+test("T74 degenerate and non-U+0020 inputs", () => {
+  assert.deepStrictEqual(hoverRuns(""), [])
+  assert.deepStrictEqual(hoverRuns("   "), hover([["   ", false]]))
+  assert.deepStrictEqual(
+    hoverRuns("  x  "),
+    hover([
+      ["  ", false],
+      ["x", true],
+      ["  ", false],
+    ]),
+  )
+  const nbsp = hoverRuns("a\u00a0")
+  assert.deepStrictEqual(nbsp, hover([["a\u00a0", true]]))
+  // Does not fit: a trim-based split, or an empty core run for "".
+  assert.notDeepStrictEqual(
+    nbsp,
+    hover([
+      ["a", true],
+      ["\u00a0", false],
+    ]),
+  )
+  assert.notDeepStrictEqual(hoverRuns(""), hover([["", true]]))
+})
+
+test("T75 round trip through panel(): T64's rows", () => {
+  const coder = agent("coder", "coder", { model: KIMI })
+  const a = teamSession("a", 10, { agent: "coder", title: "Inspect modules" })
+  const b = teamSession("b", 20, { agent: "coder", title: "Audit" })
+  const sources = a17Sources([a, b], [coder], ["a", "b"], memberSet([coder]), "a", {
+    a: [assistant(50, 0, 1_000)],
+    b: [assistant(50, 0, 1_000)],
+  })
+
+  const view = panel(sources, 35, BODY_MAX_LINES, 0)
+  assert.deepEqual(view.rows.map((row) => row.head), [
+    " 1.coder     Go/Kimi K3.1 Pro      ",
+    " ├ Inspect modules" + " ".repeat(12),
+    " └ Audit" + " ".repeat(22),
+  ])
+  assert.deepEqual(view.rows.map((row) => row.filled), [undefined, 3, 3])
+
+  assert.equal(hoverRow(view.rows[0]), undefined)
+
+  const first = hoverRow(view.rows[1])
+  assert.deepStrictEqual(
+    first,
+    hover([
+      [" ", false],
+      ["├ Inspect modules", true],
+      [" ".repeat(12), false],
+      ["▓▓▓", false],
+      ["░░", false],
+    ]),
+  )
+  const second = hoverRow(view.rows[2])
+  assert.deepStrictEqual(
+    second,
+    hover([
+      [" ", false],
+      ["└ Audit", true],
+      [" ".repeat(22), false],
+      ["▓▓▓", false],
+      ["░░", false],
+    ]),
+  )
+  for (const [index, runs] of [
+    [1, first],
+    [2, second],
+  ] as const) {
+    assert.ok(runs)
+    const row = view.rows[index]
+    assert.equal(joined(runs), row.head + boxes(row.filled ?? 0))
+    assert.equal(cellWidth(joined(runs)), 35)
+    // Does not fit: a model cell in the head (A.10's omission broken).
+    assert.equal(joined(runs).includes("Go/Kimi K3.1 Pro"), false)
+  }
+})
+
+test("T76 wide and clipped titles: the split is by code unit, not cell", () => {
+  // (a) Wide, unclipped.
+  const wide: PanelRow = {
+    head: " └ 審査モジュール" + " ".repeat(13),
+    filled: 3,
+    state: "active",
+    sessionID: "w",
+  }
+  assert.equal(wide.head.length, 23)
+  assert.equal(cellWidth(wide.head), 30)
+  const wideRuns = hoverRow(wide)
+  assert.deepStrictEqual(
+    wideRuns,
+    hover([
+      [" ", false],
+      ["└ 審査モジュール", true],
+      [" ".repeat(13), false],
+      ["▓▓▓", false],
+      ["░░", false],
+    ]),
+  )
+  assert.ok(wideRuns)
+  assert.equal(joined(wideRuns), wide.head + boxes(3))
+  assert.equal(cellWidth(joined(wideRuns)), 35)
+  assert.equal(joined(wideRuns).length, 28)
+  // Does not fit: a cell-indexed split slices the head at cell 17.
+  assert.notDeepStrictEqual(
+    wideRuns.slice(0, 3),
+    hover([
+      [" ", false],
+      ["└ 審査モジュール" + " ".repeat(7), true],
+      [" ".repeat(6), false],
+    ]),
+  )
+
+  // (b) Wide, clipped: `…` is text, not padding.
+  const clipped: PanelRow = {
+    head: " ├ 審査モジュールの再設計を…" + "  ",
+    filled: 5,
+    state: "active",
+    sessionID: "x",
+  }
+  assert.equal(clipped.head.length, 18)
+  assert.equal(cellWidth(clipped.head), 30)
+  const clippedRuns = hoverRow(clipped)
+  assert.deepStrictEqual(
+    clippedRuns,
+    hover([
+      [" ", false],
+      ["├ 審査モジュールの再設計を…", true],
+      ["  ", false],
+      ["▓▓▓▓▓", false],
+    ]),
+  )
+  assert.ok(clippedRuns)
+  assert.equal(joined(clippedRuns), clipped.head + boxes(5))
+  assert.equal(cellWidth(joined(clippedRuns)), 35)
+  assert.equal(joined(clippedRuns).length, 23)
+
+  // (c) ASCII, clipped, no pad: the separator alone is the trail.
+  const ascii: PanelRow = {
+    head: " └ Refactor the hover render… ",
+    filled: 1,
+    state: "active",
+    sessionID: "y",
+  }
+  assert.equal(cellWidth(ascii.head), 30)
+  const asciiRuns = hoverRow(ascii)
+  assert.deepStrictEqual(
+    asciiRuns,
+    hover([
+      [" ", false],
+      ["└ Refactor the hover render…", true],
+      [" ", false],
+      ["▓", false],
+      ["░░░░", false],
+    ]),
+  )
+  assert.ok(asciiRuns)
+  assert.equal(joined(asciiRuns), ascii.head + boxes(1))
+  assert.equal(cellWidth(joined(asciiRuns)), 35)
+  // Does not fit: `…` treated as padding (core ending at `r`).
+  assert.notEqual(asciiRuns[1].text, "└ Refactor the hover render")
 })
