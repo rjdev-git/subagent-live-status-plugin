@@ -777,6 +777,56 @@ export type PanelRow = {
   sessionID?: string
 }
 
+/** Foreground of every cell of a hovered clickable line, speed boxes included (A.19, C63). */
+export const HOVER_TEXT_HEX = "#B00020" // C63
+
+/** Background of every cell of a hovered clickable line, padding included (A.19, C64). */
+export const HOVER_BACKGROUND_HEX = "#FFFFFF" // C64
+
+/** One span of a hovered line: fixed hover colours, underline on text only (A.19). */
+export type HoverRun = { text: string; fg: string; bg: string; underline: boolean }
+
+function hoverRun(text: string, underline: boolean): HoverRun {
+  return { text, fg: HOVER_TEXT_HEX, bg: HOVER_BACKGROUND_HEX, underline }
+}
+
+/**
+ * Lead/core/trail split of one line's text; only the core run is underlined.
+ * Splits by UTF-16 code unit against U+0020 only (the one padding character
+ * `padCells` emits), never by cell and never with `trim`, which would also
+ * strip U+00A0 and other Unicode spaces. Empty runs are never emitted, and
+ * the run texts join back to `text` exactly.
+ */
+export function hoverRuns(text: string): HoverRun[] {
+  let start = 0
+  while (start < text.length && text.charCodeAt(start) === 0x20) start++
+  if (start === text.length) return text.length === 0 ? [] : [hoverRun(text, false)]
+  let end = text.length
+  while (text.charCodeAt(end - 1) === 0x20) end--
+  const runs: HoverRun[] = []
+  if (start > 0) runs.push(hoverRun(text.slice(0, start), false))
+  runs.push(hoverRun(text.slice(start, end), true))
+  if (end < text.length) runs.push(hoverRun(text.slice(end), false))
+  return runs
+}
+
+/**
+ * Hover runs of a panel row, or undefined when the row is not clickable
+ * (`sessionID` is the one clickability field, A.18). The speed boxes follow
+ * the head's runs in the hover colours and are never underlined (F45).
+ */
+export function hoverRow(row: PanelRow): HoverRun[] | undefined {
+  if (row.sessionID === undefined) return undefined
+  const runs = hoverRuns(row.head)
+  if (row.filled !== undefined) {
+    if (row.filled > 0) runs.push(hoverRun(BAR_GLYPH_FILLED.repeat(row.filled), false))
+    if (row.filled < BAR_CELLS) {
+      runs.push(hoverRun(BAR_GLYPH_EMPTY.repeat(BAR_CELLS - row.filled), false))
+    }
+  }
+  return runs
+}
+
 /**
  * C35: the single spelling of a resolved short label. Both the instance side
  * and the role baseline run through this helper, so two absent refs compare

@@ -5,7 +5,7 @@ import { Plugin } from "@opencode/plugin/tui"
 import type { Context } from "@opencode/plugin/tui/context"
 import type { PanelFrame } from "@opencode/plugin/gui"
 import type { ResolvedTheme } from "@opencode/theme/tui"
-import { parseColor, type MouseEvent, type RGBA, type TextRenderable } from "@opentui/core"
+import { TextAttributes, parseColor, type MouseEvent, type RGBA, type TextRenderable } from "@opentui/core"
 import type { JSX } from "@opentui/solid"
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import {
@@ -24,6 +24,8 @@ import {
   debugDumpPath,
   elapsed,
   filterRows,
+  hoverRow,
+  hoverRuns,
   memberSet,
   modelRef,
   panel,
@@ -32,6 +34,7 @@ import {
   rowWidth,
   speedTps,
   type AgentInfo,
+  type HoverRun,
   type MemberSet,
   type PanelRow,
   type RunningSubagent,
@@ -318,9 +321,34 @@ function rowColor(theme: ResolvedTheme, row: PanelRow): RGBA | string {
   return theme.text.feedback.success.base
 }
 
-/** Inline coloured text inside a single `<text>` block. */
-function Seg(props: { fg: RGBA | string; bg?: RGBA; children: string }) {
-  return <span style={{ fg: props.fg, bg: props.bg } as never}>{props.children}</span>
+/**
+ * Inline coloured text inside a single `<text>` block. The style always
+ * carries all three keys: Solid's style patch never clears an omitted key, so
+ * a dropped `bg` or `attributes` would keep its last value (A.19).
+ */
+function Seg(props: { fg: RGBA | string; bg?: RGBA | string; attributes: number; children: string }) {
+  return (
+    <span style={{ fg: props.fg, bg: props.bg, attributes: props.attributes } as never}>
+      {props.children}
+    </span>
+  )
+}
+
+/** A.19: one `Seg` per hover run, underlined exactly when the run is. */
+function HoverSegs(props: { runs: HoverRun[] }) {
+  return (
+    <For each={props.runs}>
+      {(run) => (
+        <Seg
+          fg={run.fg}
+          bg={run.bg}
+          attributes={run.underline ? TextAttributes.UNDERLINE : TextAttributes.NONE}
+        >
+          {run.text}
+        </Seg>
+      )}
+    </For>
+  )
 }
 
 type GoodView = ReturnType<typeof panel>
@@ -598,48 +626,66 @@ function FullPanel(props: {
               onMouseMove={onMouseMove}
               onMouseOut={clearPointer}
             >
-              <span style={{ fg: theme.text.base } as never}>
+              <span
+                style={{
+                  fg: theme.text.base,
+                  bg: undefined,
+                  attributes: TextAttributes.NONE,
+                } as never}
+              >
                 {`Project Team Members ${current().working}/${current().total}`}
               </span>
               <For each={current().rows}>
                 {(row, index) => {
                   // Resolved from the stored line against the current rows on
-                  // every render: an inert line never highlights.
-                  const hovered = () =>
-                    row.sessionID !== undefined && hoverLine() === index() + 1
-                  const background = () =>
-                    hovered() ? theme.background.action.primary.hovered : undefined
+                  // every render; hoverRow returns undefined for a role row,
+                  // the one inert-line gate (A.19).
+                  const runs = () => (hoverLine() === index() + 1 ? hoverRow(row) : undefined)
                   return (
                     <>
                       <br />
-                      <Seg fg={rowColor(theme, row)} bg={background()}>
-                        {row.head}
-                      </Seg>
-                      {row.filled === undefined ? undefined : (
-                        <>
-                          <Seg fg={barColor(theme, row.filled)} bg={background()}>
-                            {BAR_GLYPH_FILLED.repeat(row.filled)}
-                          </Seg>
-                          <Seg fg={theme.text.muted} bg={background()}>
-                            {BAR_GLYPH_EMPTY.repeat(BAR_CELLS - row.filled)}
-                          </Seg>
-                        </>
-                      )}
+                      <Show
+                        when={runs()}
+                        fallback={
+                          <>
+                            <Seg fg={rowColor(theme, row)} bg={undefined} attributes={TextAttributes.NONE}>
+                              {row.head}
+                            </Seg>
+                            {row.filled === undefined ? undefined : (
+                              <>
+                                <Seg
+                                  fg={barColor(theme, row.filled)}
+                                  bg={undefined}
+                                  attributes={TextAttributes.NONE}
+                                >
+                                  {BAR_GLYPH_FILLED.repeat(row.filled)}
+                                </Seg>
+                                <Seg fg={theme.text.muted} bg={undefined} attributes={TextAttributes.NONE}>
+                                  {BAR_GLYPH_EMPTY.repeat(BAR_CELLS - row.filled)}
+                                </Seg>
+                              </>
+                            )}
+                          </>
+                        }
+                      >
+                        {(hovered) => <HoverSegs runs={hovered()} />}
+                      </Show>
                     </>
                   )
                 }}
               </For>
               <Show when={current().more > 0}>
                 <br />
-                <span
-                  style={{
-                    fg: theme.text.muted,
-                    bg:
-                      hoverLine() === current().rows.length + 1
-                        ? theme.background.action.primary.hovered
-                        : undefined,
-                  } as never}
-                >{`+${current().more} more · /subagents`}</span>
+                <Show
+                  when={hoverLine() === current().rows.length + 1}
+                  fallback={
+                    <Seg fg={theme.text.muted} bg={undefined} attributes={TextAttributes.NONE}>
+                      {`+${current().more} more · /subagents`}
+                    </Seg>
+                  }
+                >
+                  <HoverSegs runs={hoverRuns(`+${current().more} more · /subagents`)} />
+                </Show>
               </Show>
             </text>
           </Show>
@@ -728,12 +774,20 @@ function CompactLine(props: {
             onMouseOver={() => setHovered(true)}
             onMouseOut={clearPointer}
           >
-            <span
-              style={{
-                fg: theme.text.feedback.success.base,
-                bg: hovered() ? theme.background.action.primary.hovered : undefined,
-              } as never}
-            >{`sub ${result().running}`}</span>
+            <Show
+              when={hovered()}
+              fallback={
+                <Seg
+                  fg={theme.text.feedback.success.base}
+                  bg={undefined}
+                  attributes={TextAttributes.NONE}
+                >
+                  {`sub ${result().running}`}
+                </Seg>
+              }
+            >
+              <HoverSegs runs={hoverRuns(`sub ${result().running}`)} />
+            </Show>
           </text>
         </Show>
       )}
