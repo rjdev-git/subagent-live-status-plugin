@@ -4215,3 +4215,137 @@ test("R11 a missing session list yields no instances, never a throw", () => {
   assert.deepEqual(view.rows.map((row) => row.head), [" 1.coder     Go/Kimi K3.1 Pro      "])
   assert.deepEqual(collect(sources), [])
 })
+
+/* ------------------------------------------------------------------ */
+/* A.18 click payload: T64-T67, exact values (R16, G28).               */
+/* ------------------------------------------------------------------ */
+
+test("T64 instance lines carry their session id; role lines do not", () => {
+  const coder = agent("coder", "coder", { model: KIMI })
+  const a = teamSession("a", 10, { agent: "coder", title: "Inspect modules" })
+  const b = teamSession("b", 20, { agent: "coder", title: "Audit" })
+  const sources = a17Sources([a, b], [coder], ["a", "b"], memberSet([coder]), "a", {
+    a: [assistant(50, 0, 1_000)],
+    b: [assistant(50, 0, 1_000)],
+  })
+
+  const view = panel(sources, 35, BODY_MAX_LINES, 0)
+  // Oldest first: the role row, then a (├), then b (└).
+  assert.deepEqual(view.rows.map((row) => row.sessionID), [undefined, "a", "b"])
+  assert.deepEqual(view.rows.map((row) => row.head), [
+    " 1.coder     Go/Kimi K3.1 Pro      ",
+    absorbedHead("Inspect modules", DEFAULT_WIDTH, "├"),
+    absorbedHead("Audit"),
+  ])
+  assert.deepEqual(view.rows.map((row) => row.filled), [undefined, 3, 3])
+  // Does not fit: a role row carrying the first instance's id, or an instance
+  // row with no id.
+  assert.notEqual(view.rows[0].sessionID, "a")
+  assert.equal(view.rows[0].sessionID, undefined)
+  assert.equal(
+    view.rows.slice(1).every((row) => row.sessionID !== undefined),
+    true,
+  )
+})
+
+test("T65 a grace line keeps its id until it folds (R4)", () => {
+  const T = 100_000
+  const coder = agent("coder", "coder", { model: KIMI })
+  const g = teamSession("g", 10, {
+    agent: "coder",
+    title: "Broken",
+    outcome: "failed",
+    time: { created: 10, updated: T },
+  })
+  const sources = a17Sources([g], [coder], [], memberSet([coder]), "g")
+
+  // Fits: one millisecond before the half-open window closes.
+  const inside = panel(sources, 35, BODY_MAX_LINES, T + 29_999)
+  assert.equal(inside.rows.length, 2)
+  assert.deepEqual(inside.rows.map((row) => row.sessionID), [undefined, "g"])
+  assert.deepEqual(inside.rows.map((row) => row.state), ["grace", "grace"])
+  assert.equal(inside.rows[1].head, absorbedHead("Broken"))
+  assert.deepEqual(inside.rows.map((row) => row.filled), [undefined, 0])
+
+  // Does not fit: exactly GRACE_MS folds the instance and its id.
+  const boundary = panel(sources, 35, BODY_MAX_LINES, T + 30_000)
+  assert.equal(boundary.rows.length, 1)
+  assert.equal(boundary.rows[0].sessionID, undefined)
+  assert.equal(boundary.rows[0].state, "idle")
+  assert.notEqual(boundary.rows.some((row) => row.sessionID === "g"), true)
+})
+
+test("T66 temporary rows, main agents included (R15)", () => {
+  const coder = agent("coder", "coder", { model: KIMI })
+  const build = agent("build", "build", { mode: "primary" })
+  const r = teamSession("r", 10, { agent: "build", title: "Fix the build", model: GROK })
+  const sources = a17Sources([r], [coder, build], ["r"], memberSet([coder]), "r", {
+    r: [assistant(50, 0, 1_000)],
+  })
+
+  const view = panel(sources, 35, BODY_MAX_LINES, 0)
+  assert.deepEqual(view.rows.map((row) => row.sessionID), [undefined, "r", undefined])
+  assert.deepEqual(view.rows.map((row) => row.head), [
+    " 1.build     [built-in]            ",
+    " └ Fix the… Go/Grok 4.7       ",
+    " 2.coder     Go/Kimi K3.1 Pro      ",
+  ])
+  assert.deepEqual(view.rows.map((row) => row.filled), [undefined, 3, undefined])
+  // Does not fit: the build role row carrying r (a role click would open), or
+  // the main-agent instance missing it.
+  assert.notEqual(view.rows[0].sessionID, "r")
+  assert.notEqual(view.rows[1].sessionID, undefined)
+})
+
+test("T67 a folded section adds no click target", () => {
+  const coder = agent("coder", "coder", { model: KIMI })
+  const designer = agent("designer", "designer", { model: { id: "kimi-only", providerID: "go" } })
+  const plan = agent("plan", "plan", { mode: "primary" })
+  const coderKids = Array.from({ length: 7 }, (_, index) =>
+    teamSession(`A${index + 1}`, 10 * (index + 1), {
+      agent: "coder",
+      title: `A${index + 1}`,
+    }),
+  )
+  const planKids = [
+    teamSession("P1", 100, { agent: "plan", title: "P1" }),
+    teamSession("P2", 110, { agent: "plan", title: "P2" }),
+  ]
+  const running = [...coderKids, ...planKids].map((session) => session.id)
+  const messages = Object.fromEntries(
+    coderKids.map((session) => [session.id, [assistant(50, 0, 1_000)]]),
+  )
+  const sources = a17Sources(
+    [...coderKids, ...planKids],
+    [coder, designer, plan],
+    running,
+    memberSet([coder, designer]),
+    "A1",
+    messages,
+  )
+
+  const view = panel(sources, 35, BODY_MAX_LINES, 0)
+  assert.equal(view.working, 1)
+  assert.equal(view.total, 2)
+  // Coder fits (8 lines); plan needs 3 more and designer 1: all fold.
+  assert.equal(view.more, 4)
+  assert.equal(view.rows.length, 8)
+  assert.deepEqual(view.rows.map((row) => row.sessionID), [
+    undefined,
+    "A1",
+    "A2",
+    "A3",
+    "A4",
+    "A5",
+    "A6",
+    "A7",
+  ])
+  // No row carries a folded instance's id, and no id repeats or reverses.
+  assert.equal(view.rows.some((row) => row.sessionID === "P1" || row.sessionID === "P2"), false)
+  assert.deepEqual(
+    view.rows.map((row) => row.sessionID).filter((id) => id !== undefined),
+    ["A1", "A2", "A3", "A4", "A5", "A6", "A7"],
+  )
+  // Does not fit: skipping the non-fitting section would emit plan and give 3.
+  assert.notEqual(view.more, 3)
+})

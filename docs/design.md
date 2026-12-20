@@ -1,7 +1,7 @@
 # Design — subagent-live-status-plugin
 
-Binding design for R1–R15 of `docs/Product.md`; R13 is superseded by R14
-(human decision A.16), and R15 is A.17. `docs/Product.md` is the
+Binding design for R1–R16 of `docs/Product.md`; R13 is superseded by R14
+(human decision A.16), R15 is A.17, and R16 is A.18. `docs/Product.md` is the
 contract; this document is how the contract is realised. Precedence:
 `docs/Product.md` > this document > code. Requirement sections restate the
 contract numbers; §6 is the single place where those numbers are bound to
@@ -11,8 +11,8 @@ Implementation split:
 
 | Layer | File | Owns |
 | --- | --- | --- |
-| pure view model | `src/lib/collect.ts` | role/instance selection, project-wide instance scope (R14, R15), ordering, model resolution, clipping, bar arithmetic, grace state, numbering, overflow |
-| TUI | `src/tui.tsx` | host sources, theme colours, glyph rendering, 1 s ticker, slots, commands, picker, one guarded panel render |
+| pure view model | `src/lib/collect.ts` | role/instance selection, project-wide instance scope (R14, R15), ordering, model resolution, clipping, bar arithmetic, grace state, numbering, overflow, per-row click payload (A.18) |
+| TUI | `src/tui.tsx` | host sources, theme colours, glyph rendering, 1 s ticker, slots, commands, picker, row click/hover hit-testing (A.18), one guarded panel render |
 | bootstrap | `src/index.ts` | plugin registration only |
 
 Nothing in `collect.ts` may import the TUI SDK: every contract number must be
@@ -61,7 +61,8 @@ testable from plain data.
   ```ts
   {
     rows: Array<{ head: string; filled?: number; tps?: number;
-                  state: "idle" | "active" | "grace"; agentColor?: string }>
+                  state: "idle" | "active" | "grace"; agentColor?: string;
+                  sessionID?: string }>
     more: number        // folded body lines
     working: number     // team roles with an active instance (N)
     total: number       // team roles known (M)
@@ -87,6 +88,11 @@ testable from plain data.
   instance row carries `filled = 0` with muted boxes and `tps === undefined`
   (a finished session has no live speed, F18). Role rows carry neither field;
   no role-level speed is derived.
+  `sessionID` is A.18's click payload: present only on instance rows (active
+  or grace) and equal to that session's id; a role row never carries it, so a
+  role line is inert. It is data, not a handler: the pure layer never imports
+  the TUI SDK, and the overflow and compact actions are derived by the TUI
+  from `more` and the compact count.
 - `total` is `M` (R1): the team-role count, fixed by the snapshot. `working`
   is `N`: team roles with an active instance only. A temporary row never counts
   in either, so `N <= M` always; the pre-R15 `2/1` example is retired (A.17).
@@ -678,7 +684,7 @@ Design decisions:
   stored flag.
 - The toggle command is always registered and is gated by its `enabled`
   predicate, `enabled = (configured compact is not a boolean)`
-  (`src/tui.tsx:513-518`). So a config that forces the mode — including
+  (`src/tui.tsx:820`). So a config that forces the mode — including
   `compact: false`, which pins full mode — leaves the palette entry
   visible-but-disabled, not unregistered. This is exactly R10 as settled
   (Product: "disabled (but still shown in the palette)"); no open point
@@ -797,6 +803,188 @@ text and use the `UNKNOWN_MODEL` A.10 baseline (R2, A.10).
   `pushInstance` passes `primary ? undefined : section.model` to the A.10
   comparison. `working` counts busy sections with `member && active`. No new
   contract number: no width, field or glyph moves (§6).
+
+
+## R16 — Click a session row to open it (A.18)
+
+The team panel gains one interaction: a click on a session line opens that
+session in the window that received the click, and a click on the overflow or
+compact line opens the `/subagents` picker. Role lines stay inert. Row shape
+does not move: the same `head` strings render, with an optional background on
+hover.
+
+- **Clickable lines.** Every instance line (R3), active or R4 grace, of every
+  section R15 builds: team role, temporary built-in, main agent, parent or
+  child, in any tab of the current project. The R7 overflow line
+  `+N more · /subagents` while `more > 0`. The compact line `sub N` (R1).
+- **Inert lines.** Role lines (team or temporary, R2/R15), the title, and the
+  R11 fallback line. A click there does nothing: no navigation, no toast.
+- **Open action.** `context.ui.router.navigate({ type: "session", sessionID })`
+  on the context of the clicked window (`Context.ui.router.navigate` at
+  `@opencode/plugin/dist/tui/context.d.ts:425`; the picker's call at
+  `src/tui.tsx:659`). The picker's `openSession` first tries
+  `context.ui.tabs.focus` for a root session (`src/tui.tsx:658`); a panel
+  click never takes that branch, because R16 fixes the target to the window
+  that was clicked and says nothing happens in the session's other tab. No
+  `tabs.open`, no `tabs.focus`, no second window. A child session already takes
+  exactly this navigate branch in the picker; for a root session the only
+  difference is that a panel click does not switch tabs first.
+- **Already viewed.** When the clicked instance's session id equals the slot
+  input `sessionID` (the viewed session, `Sources.viewedSessionID`,
+  `src/lib/collect.ts:118`), the handler returns before navigating. No toast.
+- **Picker lines.** The overflow line and `sub N` call `showDetails(context)`
+  (`src/tui.tsx:666-706`), the function the `Show running subagent models`
+  command runs (`src/tui.tsx:805-814`), through the guarded runner below. No
+  new command, no new picker.
+- **Affordance.** A hovered clickable line paints
+  `theme.background.action.primary.hovered` as its background. That token is
+  the theme's own hover tone: `ResolvedTheme.background.action` is a
+  `StatefulColor` per `ActionVariant`
+  (`@opencode/theme/dist/tui/types.d.ts:13-15`, `:41`; variants
+  `"primary" | "secondary" | "destructive"` at
+  `@opencode/theme/dist/tui/schema.d.ts:5`; states include `"hovered"` at
+  `@opencode/theme/dist/tui/schema.d.ts:7`). Background only: no underline
+  attribute, no new glyph, no added or removed space, so every row keeps its
+  `W`/`W − 5` length and every R5 number is unchanged. On an instance line
+  the background covers every segment (head padding, filled boxes, empty
+  boxes), so the highlight spans all `W` cells. The overflow and compact
+  lines are one unpadded text span, so their highlight covers exactly the
+  text width: R16 forbids adding text or spaces, so no cell is added to widen
+  it. Inert lines never highlight.
+- **Hit testing.** The panel is one `<text>` renderable (`src/tui.tsx:502`),
+  as is compact (`src/tui.tsx:583`); spans are text nodes, not renderables.
+  All four panel `<text>` nodes set `selectable={false}`: the panel
+  (`:502`), compact (`:583`) and both R11 fallbacks (`:498`, `:579`), so a
+  click never starts a text selection, on a clickable line or an inert one
+  (host surface below). The text node receives the mouse event and the
+  line is `event.y − node.y` (both 0-based renderer rows). A resolver maps a
+  line to one target: the title, a role row, an out-of-range line and the R11
+  fallback line are inert; an instance row is its `sessionID`; the overflow
+  line (when `more > 0`) is the overflow action; in compact the whole line is
+  the compact action. The row list is live (1 s grace ticker, host events,
+  collapse and reorder), so the record is a target, never a line index:
+  - **Press record.** `onMouseDown` with `event.button === 0` resolves the
+    line and records that target.
+  - **Release.** `onMouseUp` clears the press record and the hover index in
+    every case. A `button !== 0` release does nothing else, so a right or
+    middle release never acts even while a left press is recorded; a
+    `button === 0` release resolves the released line against the current
+    rows and acts only when it equals the recorded target and that target is
+    actionable (an instance, the overflow line, or compact). The SGR parser
+    normalises a legacy release code to `0` (`chunk-node-7bcmqh18.js:4531`),
+    so the recorded left press, not the release's own button, gates an
+    isolated click. A row that changed between press and release can never
+    retarget the click, and a release with no recorded left press does
+    nothing.
+  - **Buttons.** The host dispatches `down`/`up` for every button, not only
+    the left one (`chunk-node-7bcmqh18.js:23464-23472`; `MouseButton` is
+    `LEFT = 0`, `MIDDLE = 1`, `RIGHT = 2`, `renderer.d.ts:189-195`). Only a
+    left press is recorded and only a left release acts, so no right or
+    middle click opens anything, and a right or middle release after a left
+    press clears the record without acting. Hover is not filtered by button:
+    a `move` event carries button state, not a click.
+  - **Hover.** `onMouseMove` stores the raw line index (movement between rows
+    inside one renderable emits `move`, not `over`/`out`); the highlight is
+    resolved from that index against the current rows on every render, so
+    between a move and the next boundary event a stationary pointer shows
+    the row now under it and loses the highlight when the line no longer
+    holds a clickable target. `onMouseOut` and every `onMouseUp` clear both
+    the hover index and the press record: a captured drag never delivers
+    `out` to the panel (the over/out block sends no `out` to the captured
+    renderable, `chunk-node-7bcmqh18.js:23427-23444`, and the captured-up
+    path sends only drag-end and `up`, `:23450-23456`), so release is the
+    only boundary event a drag outside leaves. The compact line uses
+    `onMouseOver`/`onMouseOut`, plus the same clear on `up`, with its single
+    target.
+- **Failure (R11).** Every mouse-triggered action runs through one guarded
+  runner: opening an instance, and `showDetails` from the overflow and
+  compact lines. The runner catches a synchronous throw and attaches a
+  rejection handler to a returned promise, so a throw and a rejected
+  `showDetails` both reach `reportFailure` (`src/tui.tsx:341-346`) exactly
+  once: one host toast per distinct message, and the last good view is
+  untouched, so the panel stays drawn. The host does not do this for us: a
+  throw out of a mouse handler goes to the renderer's `handler:error` event
+  and `console.error`, not to a host toast (`sendMouseEvent`,
+  `chunk-node-7bcmqh18.js:23340-23349`). A clicked session that no longer
+  resolves in `context.data.session.get(sessionID)` reports
+  `Session not found: ${sessionID}` through the same runner before any
+  navigation; an already-viewed click returns first and reports nothing. A
+  successful action changes no row; the next host event recomputes as usual.
+- **Out of scope.** Keyboard focus or keyboard navigation inside the panel, and
+  opening a session in a new tab or window (`tabs.open` is never called). A
+  click only navigates the clicked window.
+
+### A.18 pure model and host event surface
+
+`PanelRow` (`src/lib/collect.ts:759-772`) gains one optional field,
+`sessionID?: string`. `pushInstance` (`:985-1006`) sets it to
+`instance.session.id`; `pushRole` (`:967-984`) never sets it. The field is the
+action: an instance row with `sessionID` opens that session, a role row
+without one is inert; there is no second `action` enum, so one field keeps one
+meaning. `panel()` never imports TUI code and never sees hover: hover is
+render state in `src/tui.tsx`. The overflow action needs no row field: the
+line exists exactly when `more > 0`, and `more` is already part of the view
+(`src/lib/collect.ts:1057-1067`). Compact reads `collect(sources).length` in
+the TUI (`src/tui.tsx:552-562`).
+
+**Host mouse surface (the open question, settled).** Panel JSX nodes do
+receive click and hover events:
+
+- `RenderableOptions` declares `onMouse`, `onMouseDown`, `onMouseUp`,
+  `onMouseMove`, `onMouseDrag`, `onMouseDragEnd`, `onMouseDrop`,
+  `onMouseOver`, `onMouseOut` and `onMouseScroll`
+  (`node_modules/@opentui/core/Renderable.d.ts:77-86`).
+- `<text>` forwards them: `TextProps = ComponentProps<TextOptions,
+  TextRenderable>`, and `ComponentProps` includes the renderable options plus
+  `ElementProps` (`node_modules/@opentui/solid/src/types/elements.d.ts:24-31`).
+- The panel `<text>` nodes set `selectable={false}`: panel
+  (`src/tui.tsx:502`), compact (`:583`) and both R11 fallbacks (`:498`,
+  `:579`). `selectable` is a `TextBufferOptions` field inherited by
+  `TextOptions`
+  (`node_modules/@opentui/core/renderables/TextBufferRenderable.d.ts:14`),
+  and the host default is `true` (`_defaultOptions.selectable`,
+  `chunk-node-7bcmqh18.js:14191`, applied at `:14210`). The renderer's
+  left-button selection branch runs before the generic dispatch
+  (`:23390-23418`) and skips the `over`/`out` block (`:23427-23444`);
+  without the flag a click on an inert row starts a text selection, and a
+  captured drag never delivers the `onMouseOut` clear, so the release
+  handler clears hover too (R16). With `selectable={false}` no selection
+  starts on these nodes and their `down`/`drag`/`up` reach the ordinary
+  dispatch (`:23464-23472`).
+- The renderer hit-tests the pointer and dispatches `down`, `up`, `move`,
+  `over` and `out` to the hit renderable
+  (`node_modules/@opentui/core/chunk-node-7bcmqh18.js:23386-23472`;
+  `over`/`out` at `:23427-23443`, `move` at `:23464-23472`).
+- `MouseEvent.y` is the 0-based terminal row
+  (`node_modules/@opentui/core/renderer.d.ts:159-164`; the SGR parser
+  subtracts one from the wire value, `chunk-node-7bcmqh18.js:4529-4535`).
+  `Renderable.screenY` is declared at `Renderable.d.ts:239` and
+  `Renderable.y` at `:254-255`; both read the node's absolute row while it is
+  live (`screenY`, `chunk-node-7bcmqh18.js:10763-10765`; `y` returns
+  `getNativeSceneLayout().screenY`, `:10822-10830`). `event.y − node.y` is
+  therefore the rendered line index.
+- Spans are `TextNodeRenderable`s
+  (`node_modules/@opentui/core/renderables/TextNode.d.ts:17`), which have no
+  mouse listeners; the outer `<text>` is the single hit target.
+  `onMouseOver`/`onMouseOut` fire only on entering/leaving that renderable,
+  so per-line hover uses `onMouseMove`, `onMouseOut` and the release clear
+  (`onMouseUp`). Hover events are available; the design does not fall back
+  to click-only.
+- Buttons: `MouseEvent.button` is `0`/`1`/`2` for left/middle/right
+  (`renderer.d.ts:159-164`; `MouseButton` at `:189-195`), and the generic
+  dispatch sends `down` and `up` to the hit renderable for every button
+  (`chunk-node-7bcmqh18.js:23464-23472`; only the selection branch is
+  left-only, `:23390`, `:23409`). The click handler records a press and acts
+  on a release only for `button === 0`. The SGR parser normalises a legacy
+  release code to `0` (`:4529-4536`), so a release is gated by the recorded
+  press as well as its own button field.
+- Handler failure: `sendMouseEvent` catches a throw from a mouse handler and
+  emits `handler:error`, falling back to `console.error`
+  (`chunk-node-7bcmqh18.js:23340-23349`; event name at `:21223`), never a
+  host toast. The guarded runner of R16 is therefore the only path to
+  `reportFailure`.
+
+A.18 adds no contract number: no width, field, glyph, count or budget moves.
 
 
 ---
@@ -1569,11 +1757,15 @@ recompute.
 | host events (`session.created/deleted/moved/forked/renamed/status/idle/agent.selected/model.selected/execution.started/succeeded/failed/interrupted`, plus `session.step.ended` and `session.message.content.updated`) | invalidation; on `session.created` and `session.execution.started` also a sync trigger, on `session.step.ended` a message re-sync trigger (known-fire: final `tokens` per completed assistant step), on `session.message.content.updated` a second re-sync trigger (delivery unverified; G16) | bump the view signal; load the instance session then its messages; re-read messages when an assistant step ends |
 | 1 s ticker | clock while a grace row exists; doubles as a recompute trigger for `tps` (R6) | recompute `now` for grace expiry and re-run `panel()` |
 
-Opening a picked session is an action, not a source: the TUI calls
-`context.ui.tabs.focus` for a root session and falls back to
-`context.ui.router.navigate({ type: "session", sessionID })`
-(`src/tui.tsx:373-378`). It never reads `context.ui.router.current()`, so that
-value is not a data source for any field.
+Opening a session is an action, not a source. The picker's `openSession`
+(`src/tui.tsx:655-660`) focuses a root session's tab when it can
+(`context.ui.tabs.focus`, `:658`) and otherwise navigates:
+`context.ui.router.navigate({ type: "session", sessionID })` (`:659`). A click
+on an instance row (A.18) takes the navigation branch only, in the window that
+received the click, and the overflow and compact lines run the picker
+command's `showDetails` (`src/tui.tsx:666-706`). Neither path reads
+`context.ui.router.current()`, so that value is not a data source for any
+field.
 
 Width detection (A.11, ladder at A.12, §1.4) is a layout input, not a data
 source. The probe and the renderer readings are read inside the render memo
@@ -1812,6 +2004,10 @@ the messages cannot yield a speed (§R6).
   that list: R15 gives each a temporary row while it has an instance. A
   temporary role is active or grace only; it has no idle row.
 - Title is `theme.text.base`; the overflow line is `theme.text.muted`.
+- A.18 hover highlight: a clickable line (instance, overflow, compact) paints
+  `theme.background.action.primary.hovered` as its **background only**. No
+  text colour changes, no underline attribute is set, and no glyph or space is
+  added; the row text and every C1–C53 string stay byte-identical.
 - The built-in tag is part of the row text, so it takes the row colour above
   and nothing else: muted on an idle built-in row, the agent colour (else
   success green) on a working one, warning during grace. No new tone, and the
@@ -1928,7 +2124,9 @@ rewritten as the omitted-model absorption rule with the path-invariant budget
 `B = W − 9` derived from C39 plus `INSTANCE_TITLE_GAP_CELLS`. C35 keeps its
 value and gains the A.13 branch sentence. A.17 adds no contract number:
 R15 changes section selection and counting, not a width, field or glyph, so
-C1–C53 keep their values and their meanings.
+C1–C53 keep their values and their meanings. A.18 adds no contract number
+either: R16 is interaction only (which line opens what, and one background
+token), so no width, field, glyph, count or budget moves.
 A row string quoted by C2 or C5–C36 is a **fallback-path** fixture unless its row
 says otherwise: the column arithmetic is path-independent, only the field
 sizes and the text inside them move (§1.1, §1.2, §1.4).
@@ -3170,6 +3368,47 @@ boxes; instance heads are `W − 5 = 30` cells plus 5 boxes.
   Does not fit: counting the temporary row gives `1/2`; a member filter drops
   the build section.
 
+### A.18 click-target scenarios (exact values)
+
+W 35, fallback path, `members` a charter snapshot, every session `p1` and the
+project resolved (`viewedSessionID` of a session). Bars are `"▓▓▓░░"` at 50
+tokens/sec. These pin the pure payload only: hover and the open calls are TUI
+behaviour (G28).
+
+- **T64 — instance lines carry their session id; role lines do not.** Charter
+  `[coder]` with `coder.model = "Go/Kimi K3.1 Pro"`; running coder sessions `a`
+  created 10, title `Inspect modules`, and `b` created 20, title `Audit`;
+  `viewedSessionID = "a"`. Expected rows: ` 1.coder` role with
+  `sessionID === undefined`, then the `a` instance with `sessionID === "a"`,
+  then `b` with `sessionID === "b"` (oldest first). Does not fit: a role row
+  carrying the first instance's id, or an instance row with no id.
+- **T65 — a grace line keeps its id until it folds (R4).** Charter `[coder]`;
+  session `g` p1, agent `coder`, not running, `outcome: "failed"`,
+  `time.updated = T`, title `Broken`; `viewedSessionID = "g"`. At
+  `now = T + 29 999` the second row is the grace instance with
+  `sessionID === "g"` and `state === "grace"`. At `now = T + 30 000` only the
+  role row remains and its `sessionID` is `undefined`. Does not fit: a grace
+  row without a session id, or a row still present at 30 000.
+- **T66 — temporary rows, main agents included (R15).** Charter `[coder]`;
+  live `build` (builtin, primary); running root session `r` p1, agent `build`,
+  created 10, title `Fix the build`, own model `Go/Grok 4.7`;
+  `viewedSessionID = "r"`. Expected: ` 1.build` role without `sessionID`,
+  `" └ Fix the… Go/Grok 4.7       "` + bar with `sessionID === "r"`, then the
+  idle ` 2.coder` role without `sessionID`. Does not fit: the build role row
+  carrying `r` (a role click would open), or the main-agent instance missing
+  it.
+- **T67 — a folded section adds no click target.** Charter `[coder, designer]`;
+  coder has 7 running instances `A1`–`A7` created 10–70; a temporary `plan`
+  (primary, non-builtin) has 2 running root sessions `P1`, `P2` created 100,
+  110; designer idle; `viewedSessionID = "A1"`. Expected: the coder section
+  fits (8 lines) and the plan section folds at 8 + 3 > 10, so `more = 4`
+  (plan 3 + designer 1), rows are the coder role plus the 7 coder instances,
+  and the rows' `sessionID` sequence is exactly
+  `[undefined, "A1", "A2", "A3", "A4", "A5", "A6", "A7"]` (role row first,
+  instances oldest first); no row carries `P1` or `P2`. Does not fit:
+  emitting a plan row (and its ids), a reversed or duplicated id list, or
+  `more = 3` from skipping the non-fitting section.
+
 
 ## 7. Known gaps
 
@@ -3438,6 +3677,33 @@ traceability, not as a task.
   member absent from the live list still syncs its messages and its bar fills
   (`src/tui.tsx:259-266`, §2.1). No width, field, glyph or
   C-number moves.
+- **G28 (R16, A.18)** — No line carries a session id and the panel has no mouse
+  handlers: `PanelRow` has no `sessionID` (`src/lib/collect.ts:759-772`),
+  `pushInstance` records no id (`:985-1006`), and the panel and compact
+  `<text>` nodes (`src/tui.tsx:502`, `:583`) declare no `onMouseDown`,
+  `onMouseUp`, `onMouseMove`, `onMouseOver` or `onMouseOut`; all four
+  `<text>` nodes, the two R11 fallbacks (`:498`, `:579`) included, leave
+  `selectable` at the host default `true`, so no instance, overflow or
+  compact line is clickable, a click can start a text selection, and no
+  hover highlight exists.
+  Required: add `PanelRow.sessionID` for instance rows only; set
+  `selectable={false}` on all four `<text>` nodes (panel `:502`, compact
+  `:583`, R11 fallbacks `:498`, `:579`); hit-test `event.y − node.y`
+  against the rendered line order (title, rows, overflow); record the
+  resolved target on a `button === 0` press; on every `up` clear the press
+  record and the hover index, and act only on a `button === 0` release when
+  the released line still resolves to the same target (a right or middle
+  release never acts, and a legacy release normalised to `0` is gated by
+  the recorded press); re-resolve hover from the stored line on every
+  render; open an instance with
+  `context.ui.router.navigate({ type: "session", sessionID })` (no
+  `tabs.focus`, R16's clicked-window rule), no-op when the id equals the slot
+  input; open the picker with `showDetails(context)` from the overflow and
+  compact lines; hover paints `theme.background.action.primary.hovered` as
+  background only; every mouse action, including a rejected `showDetails`,
+  runs through one guarded runner that reports to `reportFailure` (R11),
+  with `Session not found: ${sessionID}` for a vanished session. Untouched: row
+  text, width arithmetic, C1–C53.
 - **D1 debug option (temporary diagnostic, not in the contract).** The plugin
   accepts `debug: true` or `debug: "<path>"` and appends one JSONL record per
   recompute; the string form overrides the path. It is opt-in: with `debug`
@@ -3942,9 +4208,9 @@ F24 are listed with their source rather than as requests for an answer.
   G18, G19, G20; F8's reference too), with no obligation text changed; §2's
   `context.ui.router.current()` source row was removed because no reader
   exists — opening a picked session is `tabs.focus` /
-  `router.navigate` (`src/tui.tsx:373-378`); and §R10 now describes the toggle
+  `router.navigate` (`src/tui.tsx:658-659`); and §R10 now describes the toggle
   as always registered with `enabled = options.compact === undefined`
-  (`src/tui.tsx:513-518`), visible-but-disabled rather than unregistered. The
+  (`src/tui.tsx:820`), visible-but-disabled rather than unregistered. The
   Product R10 update ("disabled (but still shown in the palette)") settles the
   wording, so design and Product agree and F10 is closed with no open answer.
 - **A.10 instance-model omission amendment.** Human decision at the R3 level:
@@ -4314,3 +4580,75 @@ F24 are listed with their source rather than as requests for an answer.
   (verified 2026-12-19, OpenCode 2.6.4); a process started with `--standalone`
   or `--server <other url>` runs its own server and is invisible to the TUI.
   The panel, compact count and picker all inherit it.
+- **A.18 session-row click amendment.** Human decision at the R16 level: an
+  instance line opens its session in the clicked window, the overflow line and
+  compact `sub N` open the `/subagents` picker, role lines stay inert, and a
+  clickable line highlights on hover with background only. **Open action:**
+  `context.ui.router.navigate({ type: "session", sessionID })`
+  (`src/tui.tsx:659`) on the clicking window's context; the picker helper's
+  `tabs.focus` shortcut (`:658`) is not used, because R16 pins the clicked
+  window and says nothing happens in the session's other tab. An already-viewed
+  click (slot input `sessionID` equals the row's) returns with no toast.
+  **Picker lines:** `showDetails(context)` (`:666-706`), the command's own
+  function (`:805-814`). **Affordance:**
+  `theme.background.action.primary.hovered` as background only (a
+  `StatefulColor`'s `hovered` member,
+  `@opencode/theme/dist/tui/types.d.ts:13-15`, `:41`); no underline attribute,
+  no glyph, no padding, so every row keeps its length and every R5 number and
+  C1–C53 string is unchanged. **Host question settled:** panel `<text>` nodes
+  do receive mouse events (`RenderableOptions` `onMouseDown`/`onMouseUp`/
+  `onMouseMove`/`onMouseOver`/`onMouseOut`,
+  `@opentui/core/Renderable.d.ts:77-86`; forwarded by `TextProps`,
+  `@opentui/solid/src/types/elements.d.ts:24-31`; dispatched at
+  `@opentui/core/chunk-node-7bcmqh18.js:23386-23472`), and
+  `MouseEvent.y − Renderable.y` maps the event to a rendered line
+  (`renderer.d.ts:159-164`, `Renderable.d.ts:254-255`). Hover is therefore
+  implemented, via `onMouseMove` + `onMouseOut`, with `onMouseUp` clearing on
+  release, because `over`/`out` fire only
+  on renderable boundaries; the compact line uses `onMouseOver`/`onMouseOut`.
+  **Pure payload:** `PanelRow.sessionID?: string`, set by `pushInstance`
+  (`src/lib/collect.ts:985-1006`) and never by `pushRole` (`:967-984`); no TUI
+  import, no hover state in the pure layer. **Failure:** R11, through
+  `reportFailure` (`src/tui.tsx:341-346`); the last good view stays.
+  **New numbers:** none. **Fixtures:** T64–T67. **Moved:** the header, the
+  implementation split, §0 (View), the new R16 section, §2 (open action
+  paragraph), §3 (hover colour), §6 (intro, the A.18 scenarios), §7 (G28),
+  and this note. **Unchanged:** every C1–C53 value and row string, the 10-line
+  body, ordering, `N`/`M`, compact's count, the picker's rows, the A.8
+  snapshot, A.9–A.17's mechanics, and G16's sync gate.
+  **Revision round 1 (design review, F1–F8; all accepted, none declined).**
+  F1: opening an instance and `showDetails` (overflow, compact) share one
+  guarded runner that catches both a throw and a rejected promise and reports
+  through `reportFailure`; a vanished session reports
+  `Session not found: ${sessionID}`. F2: both `<text>` nodes set
+  `selectable={false}`, so the host's left-button selection branch cannot
+  intercept the click. F3: a press records the resolved target, a release
+  acts only when the released line still resolves to it, and hover is
+  re-resolved from the stored line on every render. F4: only a
+  `button === 0` press is recorded. F5: `y` is cited at
+  `Renderable.d.ts:254-255` (`screenY` at `:239`, `screenX` at `:238`). F6: T67 asserts
+  the exact ordered sequence `[undefined, "A1", "A2", "A3", "A4", "A5",
+  "A6", "A7"]`. F7: the highlight is full width on instance lines and
+  text-width on the overflow and compact lines (no cell is added). F8
+  (pre-existing): the R10 toggle citation is `src/tui.tsx:820`, not
+  `:513-518`.
+  **Revision round 2 (design review, F4, N1–N4; all accepted, none
+  declined).** F4: the release is button-gated too: every `up` clears the
+  press record and only a `button === 0` release acts, so a right or middle
+  release after a left press opens nothing; the SGR parser normalises a
+  legacy release code to `0` (`chunk-node-7bcmqh18.js:4531`), so the
+  recorded press still gates an isolated click. N1: the two R11 fallback
+  `<text>` nodes (`src/tui.tsx:498`, `:579`) also set
+  `selectable={false}`, joining the panel (`:502`) and compact (`:583`)
+  nodes, so a click on the inert fallback line cannot start a text
+  selection. N2: `onMouseUp` clears the hover index as well as the press
+  record, because a captured drag never delivers `out` to the panel
+  (`chunk-node-7bcmqh18.js:23427-23444`, `:23450-23456`), so `onMouseOut`
+  alone left a stale highlight after a drag released outside. N3:
+  `Renderable.screenY` is cited at `Renderable.d.ts:239` (line 238 is
+  `screenX`). N4 (pre-existing): the A.9 note cites `tabs.focus` /
+  `router.navigate` at `src/tui.tsx:658-659` (`openSession` at `:655-660`),
+  not `:373-378`, which is `FullPanel.resolveFrame`. **Fixtures:** T64–T67
+  are unchanged: the fixes are TUI event handling, not the pure payload, so
+  no `sessionID` value moves, and G28's required text carries them. **New
+  numbers:** none.

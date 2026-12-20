@@ -769,6 +769,12 @@ export type PanelRow = {
   state: RowState
   /** Agent-definition colour, applied while a row is not idle. */
   agentColor?: string
+  /**
+   * A.18 click payload: the session an instance row opens. Present only on
+   * instance rows (active or grace); a role row never carries it, so a role
+   * line is inert. Data, not a handler: the pure layer never imports the TUI.
+   */
+  sessionID?: string
 }
 
 /**
@@ -1002,6 +1008,8 @@ export function panel(
       tps,
       state: instance.state,
       agentColor: color,
+      // A.18: an instance row is the click target; `pushRole` never sets this.
+      sessionID: instance.session.id,
     })
   }
 
