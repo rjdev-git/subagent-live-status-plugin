@@ -5,7 +5,7 @@ import { Plugin } from "@opencode/plugin/tui"
 import type { Context } from "@opencode/plugin/tui/context"
 import type { PanelFrame } from "@opencode/plugin/gui"
 import type { ResolvedTheme } from "@opencode/theme/tui"
-import { parseColor, type RGBA, type TextRenderable } from "@opentui/core"
+import { parseColor, type MouseEvent, type RGBA, type TextRenderable } from "@opentui/core"
 import type { JSX } from "@opentui/solid"
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js"
 import {
@@ -319,8 +319,8 @@ function rowColor(theme: ResolvedTheme, row: PanelRow): RGBA | string {
 }
 
 /** Inline coloured text inside a single `<text>` block. */
-function Seg(props: { fg: RGBA | string; children: string }) {
-  return <span style={{ fg: props.fg } as never}>{props.children}</span>
+function Seg(props: { fg: RGBA | string; bg?: RGBA; children: string }) {
+  return <span style={{ fg: props.fg, bg: props.bg } as never}>{props.children}</span>
 }
 
 type GoodView = ReturnType<typeof panel>
@@ -343,6 +343,39 @@ function reportFailure(state: GoodState, error: unknown, context: Context) {
   if (message === state.failure) return
   state.failure = message
   context.ui.toast.show({ message })
+}
+
+/** A.18: the one target a rendered line resolves to; inert lines resolve none. */
+type ClickTarget = { kind: "session"; sessionID: string } | { kind: "picker" }
+
+/** A.18: press and release pair on the resolved target, never on a line index. */
+function sameTarget(left: ClickTarget | undefined, right: ClickTarget | undefined): boolean {
+  if (left === undefined || right === undefined) return false
+  if (left.kind === "picker" || right.kind === "picker") return left.kind === right.kind
+  return left.sessionID === right.sessionID
+}
+
+/** A.18: the rendered line a mouse event hit, `event.y − node.y` (both 0-based rows). */
+function mouseLine(event: MouseEvent): number | undefined {
+  const node = event.target
+  return node === null ? undefined : event.y - node.y
+}
+
+/**
+ * A.18: one guarded runner for every mouse action (R11). A synchronous throw
+ * and a rejected returned promise both reach `reportFailure` once; the last
+ * good view is untouched, so the panel stays drawn.
+ */
+function runGuarded(state: GoodState, context: Context, action: () => unknown) {
+  try {
+    const result = action()
+    const pending = result as Promise<unknown> | undefined
+    if (pending && typeof pending.then === "function") {
+      void pending.then(undefined, (error) => reportFailure(state, error, context))
+    }
+  } catch (error) {
+    reportFailure(state, error, context)
+  }
 }
 
 /**
@@ -481,6 +514,59 @@ function FullPanel(props: {
 
   const view = () => guarded()
 
+  // A.18: hover is render state resolved from a stored line on every render;
+  // the press record is a target, never a line index, so a row list that
+  // changes between press and release cannot retarget the click.
+  const [hoverLine, setHoverLine] = createSignal<number | undefined>()
+  let pressed: ClickTarget | undefined
+
+  const targetAt = (line: number | undefined): ClickTarget | undefined => {
+    const current = view()
+    if (!current || line === undefined || line < 1) return undefined
+    const row = current.rows[line - 1]
+    if (row) {
+      return row.sessionID === undefined
+        ? undefined
+        : { kind: "session", sessionID: row.sessionID }
+    }
+    return current.more > 0 && line === current.rows.length + 1 ? { kind: "picker" } : undefined
+  }
+
+  const clearPointer = () => {
+    pressed = undefined
+    setHoverLine(undefined)
+  }
+
+  const act = (target: ClickTarget) => {
+    runGuarded(props.state, props.context, () => {
+      if (target.kind === "picker") return showDetails(props.context)
+      // R16: an already-viewed click returns first and reports nothing.
+      if (target.sessionID === props.sessionID) return
+      if (props.context.data.session.get(target.sessionID) === undefined) {
+        throw new Error(`Session not found: ${target.sessionID}`)
+      }
+      props.context.ui.router.navigate({ type: "session", sessionID: target.sessionID })
+    })
+  }
+
+  const onMouseDown = (event: MouseEvent) => {
+    if (event.button !== 0) return
+    pressed = targetAt(mouseLine(event))
+  }
+
+  const onMouseUp = (event: MouseEvent) => {
+    const target = pressed
+    clearPointer()
+    // A right or middle release never acts, even after a left press; the SGR
+    // parser normalises a legacy release to 0, so the recorded press gates an
+    // isolated click too.
+    if (event.button !== 0 || target === undefined) return
+    if (!sameTarget(targetAt(mouseLine(event)), target)) return
+    act(target)
+  }
+
+  const onMouseMove = (event: MouseEvent) => setHoverLine(mouseLine(event))
+
   // A failed row expires on a clock, not on an event: tick once per second
   // for as long as any row sits inside the 30s grace window.
   createEffect(() => {
@@ -495,35 +581,65 @@ function FullPanel(props: {
     <>
       <Show
         when={view()}
-        fallback={<text fg={theme.text.muted}>subagent status unavailable</text>}
+        fallback={
+          <text fg={theme.text.muted} selectable={false}>
+            subagent status unavailable
+          </text>
+        }
       >
         {(current) => (
           <Show when={current().total > 0}>
-            <text wrapMode="none" ref={attachPanel}>
+            <text
+              wrapMode="none"
+              ref={attachPanel}
+              selectable={false}
+              onMouseDown={onMouseDown}
+              onMouseUp={onMouseUp}
+              onMouseMove={onMouseMove}
+              onMouseOut={clearPointer}
+            >
               <span style={{ fg: theme.text.base } as never}>
                 {`Project Team Members ${current().working}/${current().total}`}
               </span>
               <For each={current().rows}>
-                {(row) => (
-                  <>
-                    <br />
-                    <Seg fg={rowColor(theme, row)}>{row.head}</Seg>
-                    {row.filled === undefined ? undefined : (
-                      <>
-                        <Seg fg={barColor(theme, row.filled)}>
-                          {BAR_GLYPH_FILLED.repeat(row.filled)}
-                        </Seg>
-                        <Seg fg={theme.text.muted}>
-                          {BAR_GLYPH_EMPTY.repeat(BAR_CELLS - row.filled)}
-                        </Seg>
-                      </>
-                    )}
-                  </>
-                )}
+                {(row, index) => {
+                  // Resolved from the stored line against the current rows on
+                  // every render: an inert line never highlights.
+                  const hovered = () =>
+                    row.sessionID !== undefined && hoverLine() === index() + 1
+                  const background = () =>
+                    hovered() ? theme.background.action.primary.hovered : undefined
+                  return (
+                    <>
+                      <br />
+                      <Seg fg={rowColor(theme, row)} bg={background()}>
+                        {row.head}
+                      </Seg>
+                      {row.filled === undefined ? undefined : (
+                        <>
+                          <Seg fg={barColor(theme, row.filled)} bg={background()}>
+                            {BAR_GLYPH_FILLED.repeat(row.filled)}
+                          </Seg>
+                          <Seg fg={theme.text.muted} bg={background()}>
+                            {BAR_GLYPH_EMPTY.repeat(BAR_CELLS - row.filled)}
+                          </Seg>
+                        </>
+                      )}
+                    </>
+                  )
+                }}
               </For>
               <Show when={current().more > 0}>
                 <br />
-                <span style={{ fg: theme.text.muted } as never}>{`+${current().more} more · /subagents`}</span>
+                <span
+                  style={{
+                    fg: theme.text.muted,
+                    bg:
+                      hoverLine() === current().rows.length + 1
+                        ? theme.background.action.primary.hovered
+                        : undefined,
+                  } as never}
+                >{`+${current().more} more · /subagents`}</span>
               </Show>
             </text>
           </Show>
@@ -573,14 +689,52 @@ function CompactLine(props: {
 
   const theme = props.context.theme
 
+  // A.18: the compact line is one target; hover is render state and the press
+  // record is cleared by every release and by leaving the line.
+  const [hovered, setHovered] = createSignal(false)
+  let pressed = false
+
+  const clearPointer = () => {
+    pressed = false
+    setHovered(false)
+  }
+
+  const onMouseDown = (event: MouseEvent) => {
+    if (event.button === 0 && mouseLine(event) === 0) pressed = true
+  }
+
+  const onMouseUp = (event: MouseEvent) => {
+    const wasPressed = pressed
+    clearPointer()
+    if (event.button !== 0 || !wasPressed || mouseLine(event) !== 0) return
+    runGuarded(props.state, props.context, () => showDetails(props.context))
+  }
+
   return (
     <Show
       when={current()}
-      fallback={<text fg={theme.text.muted}>subagent status unavailable</text>}
+      fallback={
+        <text fg={theme.text.muted} selectable={false}>
+          subagent status unavailable
+        </text>
+      }
     >
       {(result) => (
         <Show when={result().total > 0}>
-          <text fg={theme.text.feedback.success.base}>{`sub ${result().running}`}</text>
+          <text
+            selectable={false}
+            onMouseDown={onMouseDown}
+            onMouseUp={onMouseUp}
+            onMouseOver={() => setHovered(true)}
+            onMouseOut={clearPointer}
+          >
+            <span
+              style={{
+                fg: theme.text.feedback.success.base,
+                bg: hovered() ? theme.background.action.primary.hovered : undefined,
+              } as never}
+            >{`sub ${result().running}`}</span>
+          </text>
         </Show>
       )}
     </Show>
