@@ -373,9 +373,17 @@ Enter in the `/subagents` picker (R9).
 - Overflow line: clicking `+N more · /subagents` (R7) opens the
   `/subagents` picker.
 - Compact mode: clicking `sub N` (R1) opens the `/subagents` picker.
-- Affordance: a clickable line (instance row, overflow line, `sub N`)
-  highlights while the mouse hovers over it. No new glyph or text is added,
-  and row shapes and layout arithmetic (R5) are unchanged.
+- Affordance (amended by human decision A.19): a clickable line (instance
+  row, overflow line, `sub N`) shows, while the mouse hovers over it, a
+  white background with dark red text, and its text characters are
+  underlined (not the empty padding cells after the text). The hovered line
+  is drawn in these fixed colours whatever colour the row normally has
+  (success, agent colour, warning), speed boxes included, so the line reads
+  as one colour. The colours are fixed values, not theme tokens, so the
+  highlight is visible in any theme. No new glyph or text is added, and row
+  widths and layout arithmetic (R5) are unchanged. Reason: the earlier
+  theme-token hover background was invisible in dark themes such as
+  tokyonight.
 - Failure-free: R11 applies. If opening fails (for example the session was
   deleted between render and click), the error surfaces as a host toast and
   the panel stays drawn.
